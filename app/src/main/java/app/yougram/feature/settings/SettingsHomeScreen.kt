@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
@@ -388,7 +389,7 @@ internal class HomeEntry(
 /** Все вкладки главного экрана настроек; [devices] и [language] — значения справа у «Устройства» и «Язык». */
 internal fun homeEntries(devices: String?, language: String?): List<HomeEntry> = listOf(
     HomeEntry("appearance", "Внешний вид и чаты", "Тема, панели, настройки чатов, папки", AppearanceChatsIcon, null, SettingsPage.Appearance),
-    HomeEntry("client", "Настройки клиента", "Призрак, шпион, фильтры и др.", ClientIcon, null, SettingsPage.Extras),
+    HomeEntry("client", "Настройки клиента", "Призрак, шпион, фильтры и др.", Icons.Filled.MoreHoriz, null, SettingsPage.Extras),
     HomeEntry("contacts", "Контакты", "Ваши контакты Telegram", Icons.Filled.People, null, SettingsPage.Contacts),
     HomeEntry("account", "Аккаунт", "Номер телефона, имя пользователя", Icons.Filled.Person, null, SettingsPage.Account),
     HomeEntry("security", "Безопасность", "Пин-код, отпечаток, кто видит ваши данные", Icons.Filled.Lock, null, SettingsPage.Privacy),

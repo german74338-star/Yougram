@@ -18,9 +18,9 @@ import androidx.compose.runtime.getValue
 import app.yougram.core.settings.GlassSettings
 import app.yougram.core.settings.PlateRepository
 import app.yougram.core.settings.SettingsRepository
-import app.yougram.feature.settings.appearance.AppIconSection
 import app.yougram.feature.settings.appearance.BlurTypeRow
 import app.yougram.feature.settings.appearance.NavBarStyleRow
+import app.yougram.feature.settings.appearance.AppIconSection
 import app.yougram.feature.settings.appearance.CustomIconSection
 import app.yougram.feature.settings.appearance.GlassPreview
 import app.yougram.feature.settings.appearance.PlateSection
@@ -91,6 +91,27 @@ fun SettingsScreen(
                 }
                 item { BlurTypeRow(glass.blurType, settings::setBlurType) }
                 item {
+                    app.yougram.feature.settings.component.SwitchRow(
+                        "Жидкое стекло",
+                        glass.liquid,
+                        settings::setLiquid,
+                        subtitle = "Фон преломляется у краёв панелей, а верхняя панель становится плавающей. Android 13+",
+                    )
+                }
+                if (glass.liquid) {
+                    item {
+                        SettingRow(
+                            title = "Размытие жидкого стекла",
+                            subtitle = if (glass.liquidBlur <= 0.5f) "Без размытия" else glass.liquidBlur.roundToInt().toString(),
+                            icon = Icons.Filled.BlurOn,
+                            belowFullWidth = true,
+                            below = {
+                                DotSlider(glass.liquidBlur, settings::setLiquidBlur, 0f..GlassSettings.MAX_LIQUID_BLUR)
+                            },
+                        )
+                    }
+                }
+                item {
                     SettingRow(
                         title = "Плотность панелей",
                         subtitle = "${(glass.opacity * 100).roundToInt()} %",
@@ -101,7 +122,7 @@ fun SettingsScreen(
                 item {
                     SettingRow(
                         title = "Сбросить по умолчанию",
-                        subtitle = "Размытие, тип размытия и плотность панелей",
+                        subtitle = "Размытие, тип размытия, жидкое стекло (и его размытие) и плотность панелей",
                         onClick = settings::resetGlass,
                     )
                 }

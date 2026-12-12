@@ -33,8 +33,8 @@ android {
         targetSdk = 36
 
         // Версия без суффиксов: обновления сравниваются по versionCode (см. update.json в релизе).
-        val appVersion = "1.5.1.1"
-        versionCode = 48
+        val appVersion = "1.5.2"
+        versionCode = 49
         versionName = appVersion
 
         buildConfigField(
@@ -50,7 +50,7 @@ android {
         )
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
 
         // Шаблон чата локальной ИИ-модели: gemma | chatml (должен совпадать с файлом модели).

@@ -82,7 +82,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
@@ -179,7 +179,16 @@ private enum class ProfileTab(val label: String) {
     DELETED("Удалённые"),
 }
 
-private val UrlRegex = Regex("""(https?://|t\.me/)\S+""", RegexOption.IGNORE_CASE)
+private val UrlRegex = Regex("""(https?://|tg://|(?:t|telegram)\.me/|telegram\.dog/)[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
+/** Первая ссылка сообщения: ссылки Telegram в приоритете (откроются прямо в клиенте), затем любая из текста, затем спрятанная за словом. */
+private fun primaryUrl(message: MessageItem): String {
+    val fromText = UrlRegex.findAll(message.text).map { it.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '»', '\u2026') }.toList()
+    val hidden = message.links.map { it.url }
+    val all = fromText + hidden
+    return all.firstOrNull { app.yougram.core.ui.component.isTelegramUrl(app.yougram.core.ui.component.normalizeUrl(it)) }
+        ?: all.firstOrNull().orEmpty()
+}
 
 private val MediaKinds = setOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.ANIMATION, MediaKind.VIDEO_NOTE)
 
@@ -345,7 +354,7 @@ fun ProfileScreen(
         } else {
             val actions = actionsFor(details, context, onOpenChat, startCall, viewModel::toggleMute, { showEdit = true }, onAdmin = onOpenAdmin?.let { open -> { open(details.chatId) } }, onBlock = { if (details.blocked) viewModel.toggleBlock() else confirmBlock = true }, onLeave = { confirmLeave = true })
             val media = remember(state.shared) { state.shared.filter { it.media?.kind in MediaKinds } }
-            val files = remember(state.shared) { state.shared.filter { it.media?.kind == MediaKind.DOCUMENT } }
+            val files = remember(state.shared, state.sharedFiles) { (state.sharedFiles + state.shared).filter { it.media?.kind == MediaKind.DOCUMENT }.distinctBy { it.id }.sortedByDescending { it.id } }
             // Музыка профиля показывается полоской под кнопками действий, а во вкладке — остальное.
             val pinnedTrack = state.profileMusic.firstOrNull()
             val music = remember(state.shared, state.profileMusic) {
@@ -353,10 +362,46 @@ fun ProfileScreen(
                     .distinctBy { it.fileId }
                     .filter { it.fileId != pinnedTrack?.fileId }
             }
-            val links = remember(state.shared) { state.shared.filter { UrlRegex.containsMatchIn(it.text) } }
+            val links = remember(state.shared, state.sharedLinks) { (state.sharedLinks + state.shared).filter { it.links.isNotEmpty() || UrlRegex.containsMatchIn(it.text) }.distinctBy { it.id }.sortedByDescending { it.id } }
             val pluginHidden = app.yougram.plugin.rememberPluginHiddenSet()
 
             val openMembers: (() -> Unit)? = if (details.kind == ProfileKind.GROUP || details.kind == ProfileKind.CHANNEL) { { showMembers = true } } else null
+
+            // Фото-баннер «как в TikTok»: на всю ширину, под статус-баром, внизу плавно уходит в фон.
+            val ownCustom = LocalOwnCustomBanner.current?.takeIf { it.userId == details.id }
+            val heroBanner = if (details.kind == ProfileKind.USER && ownCustom == null) LocalYougramBanners.current[details.id] else null
+            val heroPhoto = if (heroBanner?.isPhoto == true) app.yougram.core.cloud.LocalPhotoBanners.current[details.id] else null
+            val heroHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.95f).coerceAtMost(460.dp)
+            val heroSpace: Dp? = if (heroPhoto != null) (heroHeight * 0.72f - (topInset + 56.dp + 8.dp + 144.dp)).coerceAtLeast(0.dp) else null
+            if (heroPhoto != null) {
+                val fadeTo = MaterialTheme.colorScheme.background
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(heroHeight)
+                        .graphicsLayer {
+                            // Уезжает вверх медленнее списка и затухает, как шапка.
+                            val h = heroHeight.toPx()
+                            val offset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else h
+                            translationY = -offset * 0.6f
+                            alpha = 1f - (offset / h).coerceIn(0f, 1f) * 0.7f
+                        },
+                ) {
+                    app.yougram.core.ui.component.PhotoBannerImage(heroPhoto, Modifier.fillMaxSize().fadeInOnce(500), alignment = Alignment.TopCenter)
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.35f),
+                                0.16f to Color.Transparent,
+                                0.50f to Color.Transparent,
+                                0.80f to fadeTo.copy(alpha = 0.88f),
+                                1f to fadeTo,
+                            ),
+                        ),
+                    )
+                }
+            }
 
             LazyColumn(
                 Modifier.fillMaxSize().motionBlurVertical(),
@@ -369,7 +414,7 @@ fun ProfileScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "header") { Box(Modifier.lazyItemAppear(listState, "header")) { Appear(0, entered.value) { ProfileHeader(details, viewModel, listState, entered.value, onAvatarClick = { if (state.avatars.isNotEmpty()) showAvatars = true }, onAvatarLongClick = saveAvatar, onMembersClick = openMembers) } } }
+                item(key = "header") { Box(Modifier.lazyItemAppear(listState, "header")) { Appear(0, entered.value) { ProfileHeader(details, viewModel, listState, entered.value, onAvatarClick = { if (state.avatars.isNotEmpty()) showAvatars = true }, onAvatarLongClick = saveAvatar, onMembersClick = openMembers, heroSpace = heroSpace) } } }
                 if (app.yougram.plugin.PluginUi.PROFILE_ACTIONS !in pluginHidden) {
                     item(key = "actions") { Box(Modifier.lazyItemAppear(listState, "actions")) { Appear(1, entered.value) { ActionsGroup(actions) } } }
                 }
@@ -628,7 +673,7 @@ private fun actionsFor(
             ProfileAction(Icons.Filled.Bookmark, tr("Заметки"), onClick = onOpenChat),
             edit,
         ) else listOf(
-            ProfileAction(Icons.Filled.ChatBubble, tr("Чат"), onClick = onOpenChat),
+            ProfileAction(Icons.Filled.Forum, tr("Чат"), onClick = onOpenChat),
             ProfileAction(Icons.Filled.Call, tr("Звонок")) { if (details.kind == ProfileKind.BOT) dial() else onCall(false) },
             ProfileAction(Icons.Filled.Videocam, tr("Видео")) { if (details.kind == ProfileKind.BOT) dial() else onCall(true) },
             sound,
@@ -639,7 +684,7 @@ private fun actionsFor(
             onClick = onBlock,
         )
         ProfileKind.GROUP -> listOf(
-            ProfileAction(Icons.Filled.ChatBubble, tr("Чат"), onClick = onOpenChat),
+            ProfileAction(Icons.Filled.Forum, tr("Чат"), onClick = onOpenChat),
             sound,
         ) + (if (details.canEdit) listOf(edit) else emptyList()) + manage +
                 ProfileAction(Icons.AutoMirrored.Filled.ExitToApp, tr("Покинуть"), danger = true, onClick = onLeave)
@@ -648,7 +693,7 @@ private fun actionsFor(
             ProfileAction(Icons.Filled.Share, tr("Ссылка"), onClick = share),
         ) + (if (details.canEdit) listOf(edit) else emptyList()) + manage +
                 ProfileAction(Icons.AutoMirrored.Filled.ExitToApp, tr("Покинуть"), danger = true, onClick = onLeave)
-        ProfileKind.OTHER -> listOf(ProfileAction(Icons.Filled.ChatBubble, tr("Чат"), onClick = onOpenChat))
+        ProfileKind.OTHER -> listOf(ProfileAction(Icons.Filled.Forum, tr("Чат"), onClick = onOpenChat))
     }
 }
 
@@ -661,6 +706,8 @@ private fun ProfileHeader(
     onAvatarClick: () -> Unit,
     onAvatarLongClick: () -> Unit,
     onMembersClick: (() -> Unit)? = null,
+    /** Не null — фото-баннер рисуется под всем экраном (hero); это отступ, чтобы аватар и имя легли на его нижнюю часть. */
+    heroSpace: Dp? = null,
 ) {
     Column(
         Modifier
@@ -680,7 +727,8 @@ private fun ProfileHeader(
     ) {
         val banner = if (details.kind == ProfileKind.USER) LocalYougramBanners.current[details.id] else null
         val custom = LocalOwnCustomBanner.current?.takeIf { details.kind == ProfileKind.USER && it.userId == details.id }
-        if (banner != null || custom != null) {
+        if (heroSpace != null) Spacer(Modifier.height(heroSpace))
+        if (heroSpace == null && (banner != null || custom != null)) {
             // Баннер видят только пользователи Yougram; аватар наполовину заходит на него.
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 if (custom != null) {
@@ -1249,7 +1297,7 @@ private fun MusicRow(media: MediaItem, viewModel: ProfileViewModel) {
 @Composable
 private fun LinkRow(message: MessageItem, context: Context) {
     val openLink = LocalOpenLink.current
-    val url = UrlRegex.find(message.text)?.value.orEmpty()
+    val url = primaryUrl(message)
     val rest = message.text.replace(url, "").trim()
     SettingRow(
         title = url,

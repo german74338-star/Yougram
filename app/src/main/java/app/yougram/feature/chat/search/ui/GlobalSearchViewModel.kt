@@ -48,7 +48,8 @@ class GlobalSearchViewModel(private val repository: ChatRepository) : ViewModel(
 
     fun search(query: String) {
         val q = query.trim()
-        if (q == _state.value.query) return
+        // Тот же запрос не повторяем, кроме случая, когда прошлая попытка закончилась ошибкой.
+        if (q == _state.value.query && _state.value.error == null) return
         job?.cancel()
         moreJob?.cancel()
         nextOffset = ""
@@ -70,15 +71,27 @@ class GlobalSearchViewModel(private val repository: ChatRepository) : ViewModel(
 
     private suspend fun runPeople(q: String) {
         // Сначала быстрый локальный поиск, затем серверный: результаты появляются по мере готовности.
+        // Сбой одной части не должен терять результаты другой.
+        var failure: Exception? = null
         try {
             local = repository.searchPeopleLocal(q)
             publishPeople(q, done = false)
-            remote = repository.searchPeopleRemote(q)
-            publishPeople(q, done = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { if (it.query == q) it.copy(loadingPeople = false, error = e.message) else it }
+            failure = e
+        }
+        try {
+            remote = repository.searchPeopleRemote(q)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = failure ?: e
+        }
+        publishPeople(q, done = true)
+        val err = failure
+        if (err != null) {
+            _state.update { if (it.query == q && it.isEmpty) it.copy(error = err.message) else it }
         }
     }
 

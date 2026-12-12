@@ -1,6 +1,7 @@
 package app.yougram.feature.assistant.data
 
 import android.content.Context
+import android.net.Uri
 import app.yougram.core.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,6 +59,25 @@ class AiAssistant(
         _busy.value = false
         _error.value = null
         models.select(model)
+    }
+
+    /** Своя модель: выбирает слот «Своя модель» и копирует файл .task с устройства. */
+    fun importCustom(uri: Uri) {
+        if (downloadJob?.isActive == true) return
+        genJob?.cancel()
+        closeEngine()
+        _busy.value = false
+        _error.value = null
+        models.select(AiModel.CUSTOM)
+        downloadJob = scope.launch { models.importCustom(uri) }
+    }
+
+    /** Сохраняет шаблон/контекст/промпт своей модели; загруженная модель перезагрузится при следующем вопросе. */
+    fun saveCustom(cfg: CustomModelConfig) {
+        genJob?.cancel()
+        closeEngine()
+        _busy.value = false
+        models.saveCustom(cfg)
     }
 
     fun deleteModel() {
@@ -120,11 +140,14 @@ class AiAssistant(
         genJob = scope.launch {
             try {
                 val m = models.selected.value
-                val eng = engine ?: AiEngine(appContext, ready.file, template = m.template, maxTokens = m.maxTokens)
+                val tokens = models.maxTokensOf(m)
+                val eng = engine ?: AiEngine(appContext, ready.file, template = models.templateOf(m), maxTokens = tokens)
                     .also { engine = it }
-                // Контекст модели 1280 токенов на вход + ответ, поэтому история обрезается по символам.
-                val history = trimmed(_messages.value.dropLast(1), budgetChars = if (context.isEmpty()) 1000 else 600)
-                eng.stream(AiActions.systemPrompt + context, history).collect { raw ->
+                // Контекст — вход + ответ в токенах, поэтому история обрезается по символам (≈2 символа на токен).
+                val base = if (tokens >= AiPrompts.FULL_FROM_TOKENS) minOf(tokens * 2 / 3, 8000) else 1000
+                val history = trimmed(_messages.value.dropLast(1), budgetChars = if (context.isEmpty()) base else base * 6 / 10)
+                val system = AiPrompts.forModel(tokens, AiActions.sectionNames, models.promptOverrideOf(m))
+                eng.stream(system + context, history).collect { raw ->
                     val (clean, actions) = AiActions.parse(raw)
                     setLast(AiMessage(false, clean, (intent + actions).distinct().take(3)))
                 }

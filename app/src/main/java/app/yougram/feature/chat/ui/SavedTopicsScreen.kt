@@ -185,7 +185,7 @@ private fun SavedTopicsScreen(
             title = { Text(tr("Название тега {0}", t.emoji)) },
             text = {
                 Column {
-                    androidx.compose.material3.OutlinedTextField(
+                    app.yougram.core.ui.component.OutlinedTextField(
                         value = renameText, onValueChange = { renameText = it.take(12); renameError = null },
                         singleLine = true, label = { Text("Название (до 12 символов)") },
                     )

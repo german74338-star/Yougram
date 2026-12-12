@@ -30,7 +30,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import app.yougram.core.ui.component.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import app.yougram.core.i18n.Text
 import androidx.compose.material3.toShape

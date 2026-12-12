@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import app.yougram.core.ui.component.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import app.yougram.core.i18n.Text
 import androidx.compose.runtime.Composable

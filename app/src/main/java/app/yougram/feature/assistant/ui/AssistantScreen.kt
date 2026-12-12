@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import app.yougram.core.settings.GlassSettings
+import app.yougram.core.ui.dustOnClear
 import app.yougram.core.ui.component.CookieSendButton
 import app.yougram.core.ui.component.ChatBarFieldColor
 import app.yougram.core.ui.component.ChatBarFieldCorner
@@ -136,6 +137,12 @@ fun AssistantScreen(
     val context = LocalContext.current
     val importScope = androidx.compose.runtime.rememberCoroutineScope()
     var confirmImport by remember { mutableStateOf(false) }
+    var customSettings by remember { mutableStateOf(false) }
+    val customConfig by assistant.models.custom.collectAsState()
+    val modelPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) assistant.importCustom(uri) }
+    val pickModelFile = { modelPicker.launch(arrayOf("*/*")) }
     var pendingScan by remember { mutableStateOf<PendingPlugin?>(null) }
     val importPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -218,7 +225,7 @@ fun AssistantScreen(
                         Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(top = top + 16.dp, start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AssistantHero("Загрузка модели", selected.title)
+                        AssistantHero(if (selected == AiModel.CUSTOM) "Копирование модели" else "Загрузка модели", assistant.models.titleOf(selected))
                         Surface(
                             shape = RoundedCornerShape(28.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -244,7 +251,18 @@ fun AssistantScreen(
                     ) {
                         AssistantHero("ИИ-ассистент", "Работает на устройстве, без интернета")
                         ModelPicker(selected, assistant.models, assistant::select)
-                        if (!selected.configured) {
+                        CustomModelCard(
+                            imported = assistant.models.isDownloaded(AiModel.CUSTOM),
+                            selected = selected == AiModel.CUSTOM,
+                            config = customConfig,
+                            onPick = pickModelFile,
+                            onSelect = { assistant.select(AiModel.CUSTOM) },
+                            onSettings = { customSettings = true },
+                        )
+                        if (selected == AiModel.CUSTOM) {
+                            if (s is AiModelState.Error) Text(s.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp))
+                            Button(onClick = pickModelFile, modifier = Modifier.fillMaxWidth()) { Text("Выбрать файл .task") }
+                        } else if (!selected.configured) {
                             Text("Ссылка на эту модель не задана в local.properties. Выберите другую или добавьте ссылку.", color = MaterialTheme.colorScheme.error)
                         } else {
                             Text(
@@ -260,6 +278,14 @@ fun AssistantScreen(
                 }
             }
         }
+    }
+    if (customSettings) {
+        CustomModelDialog(
+            initial = customConfig,
+            onDismiss = { customSettings = false },
+            onPickOther = { customSettings = false; pickModelFile() },
+            onSave = { assistant.saveCustom(it); customSettings = false },
+        )
     }
 }
 
@@ -366,7 +392,7 @@ private fun ActionChip(label: String, onClick: () -> Unit) {
 @Composable
 private fun ModelPicker(selected: AiModel, manager: AiModelManager, onSelect: (AiModel) -> Unit) {
     val motion = MaterialTheme.motionScheme
-    val all = AiModel.entries
+    val all = AiModel.entries.filter { it != AiModel.CUSTOM }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             "Нейросеть",
@@ -506,7 +532,7 @@ private fun ColumnScope.Chat(
                 BasicTextField(
                     value = input,
                     onValueChange = { input = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().dustOnClear(input),
                     maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = ChatBarTextColor),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -613,6 +639,19 @@ fun AssistantTopBar(
     val model by assistant.models.state.collectAsState()
     val selectedModel by assistant.models.selected.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
+    var customSettings by remember { mutableStateOf(false) }
+    val customConfig by assistant.models.custom.collectAsState()
+    val modelPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) assistant.importCustom(uri) }
+    if (customSettings) {
+        CustomModelDialog(
+            initial = customConfig,
+            onDismiss = { customSettings = false },
+            onPickOther = { customSettings = false; modelPicker.launch(arrayOf("*/*")) },
+            onSave = { assistant.saveCustom(it); customSettings = false },
+        )
+    }
     Box(
         modifier
             .fillMaxWidth()
@@ -649,8 +688,18 @@ fun AssistantTopBar(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     AiModel.entries.forEach { m ->
                         DropdownMenuItem(
-                            text = { Text((if (m == selectedModel) "✓ " else "      ") + m.title) },
+                            text = { Text((if (m == selectedModel) "✓ " else "      ") + assistant.models.titleOf(m)) },
                             onClick = { menuOpen = false; assistant.select(m) },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Своя модель (.task)…") },
+                        onClick = { menuOpen = false; modelPicker.launch(arrayOf("*/*")) },
+                    )
+                    if (selectedModel == AiModel.CUSTOM) {
+                        DropdownMenuItem(
+                            text = { Text("Настроить свою модель") },
+                            onClick = { menuOpen = false; customSettings = true },
                         )
                     }
                     HorizontalDivider()

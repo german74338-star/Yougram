@@ -237,6 +237,8 @@ fun DataStorageScreen(viewModel: SettingsDetailsViewModel, settings: SettingsRep
                 }
             }
 
+            BackupSection()
+
             DangerButton("Удалить черновики", Icons.Filled.Delete, onClick = { dialog = DataDialog.Drafts })
         }
 

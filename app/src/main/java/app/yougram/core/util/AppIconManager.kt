@@ -3,33 +3,48 @@ package app.yougram.core.util
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import app.yougram.R
 
 /**
- * Иконка приложения на рабочем столе. Каждая иконка — это отдельный activity-alias в манифесте;
+ * Иконка приложения на рабочем столе. Каждая иконка — отдельный activity-alias в манифесте;
  * включён всегда ровно один, остальные выключены. Выбор хранится в самом PackageManager.
+ * [enabledInManifest] — состояние alias-а в манифесте (включён «по умолчанию»).
  */
-enum class AppIcon(val alias: String, val title: String, val subtitle: String) {
-    Classic("app.yougram.LauncherClassic", "Классическая", "Серая с белой стрелкой, поддерживает тематическую иконку"),
-    Neon("app.yougram.LauncherNeon", "Неон", "Светящийся градиентный контур"),
-    Blue("app.yougram.LauncherBlue", "Голубая", "Голубой градиент и прозрачный значок"),
-    Green("app.yougram.LauncherGreen", "Сине-зелёная", "Градиент от голубого к зелёному"),
+enum class AppIcon(
+    val alias: String,
+    val title: String,
+    val subtitle: String,
+    val iconRes: Int,
+    val enabledInManifest: Boolean,
+) {
+    Default("app.yougram.LauncherDefault", "По умолчанию", "Сине-фиолетовая стрелка", R.mipmap.ic_launcher_default, true),
+    Gemini("app.yougram.LauncherGemini", "Gemini", "Разноцветный градиент в стиле Gemini", R.mipmap.ic_launcher_gemini, false),
+    Classic("app.yougram.LauncherClassic", "Классическая", "Серая с белой стрелкой, поддерживает тематическую иконку", R.mipmap.ic_launcher, false),
+    Fun("app.yougram.LauncherFun", "Фановая", "Волнистый значок с градиентом и светлой стрелкой", R.mipmap.ic_launcher_fun, false),
+    Neon("app.yougram.LauncherNeon", "Неон", "Светящийся неоновый контур на тёмном фоне", R.mipmap.ic_launcher_neon, false),
+    Aero("app.yougram.LauncherAero", "Аеро", "Стеклянная стрелка на фоне неба и пузырей в стиле Frutiger Aero", R.mipmap.ic_launcher_aero, false),
+    Fluent("app.yougram.LauncherFluent", "Fluent", "Матовая плитка с мягким градиентом", R.mipmap.ic_launcher_fluent, false),
+    Minecraft("app.yougram.LauncherMinecraft", "Minecraft", "Пиксельная стрелка над травяным блоком", R.mipmap.ic_launcher_minecraft, false),
+    Roblox("app.yougram.LauncherRoblox", "Roblox", "Конструкторская стрелка с кнопками", R.mipmap.ic_launcher_roblox, false),
 }
 
 object AppIconManager {
-    /** Какая иконка включена сейчас. Если ни одна из дополнительных не включена явно, считается классическая. */
-    fun current(context: Context): AppIcon {
-        val pm = context.packageManager
-        return AppIcon.entries.firstOrNull {
-            it != AppIcon.Classic &&
-                pm.getComponentEnabledSetting(component(context, it)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        } ?: AppIcon.Classic
-    }
+    private fun isEnabled(context: Context, icon: AppIcon): Boolean =
+        when (context.packageManager.getComponentEnabledSetting(component(context, icon))) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon.enabledInManifest
+            else -> false
+        }
+
+    /** Какая иконка включена сейчас. Если ни одна не включена, считается иконка по умолчанию. */
+    fun current(context: Context): AppIcon =
+        AppIcon.entries.firstOrNull { isEnabled(context, it) } ?: AppIcon.Default
 
     /** Включает выбранную иконку и выключает остальные. Приложение при этом не перезапускается. */
     fun set(context: Context, icon: AppIcon) {
-        if (current(context) == icon) return
         val pm = context.packageManager
-        // Сначала включаем новую, потом выключаем старую, чтобы на экране не оказалось ни одной иконки.
+        if (isEnabled(context, icon) && AppIcon.entries.none { it != icon && isEnabled(context, it) }) return
+        // Сначала включаем новую, потом выключаем старые, чтобы на экране не оказалось ни одной иконки.
         pm.setComponentEnabledSetting(
             component(context, icon),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -42,6 +57,22 @@ object AppIconManager {
                 PackageManager.DONT_KILL_APP,
             )
         }
+    }
+
+    /**
+     * Миграция при обновлении: раньше «по умолчанию» была классическая иконка, теперь новая. Если после обновления
+     * включено не ровно по одной иконке (например, выбранная пользователем классическая и новая из манифеста),
+     * оставляем явно выбранную, иначе иконку по умолчанию, — чтобы на рабочем столе не было ни дублей, ни пустоты.
+     */
+    fun normalize(context: Context) = runCatching {
+        val pm = context.packageManager
+        val enabled = AppIcon.entries.filter { isEnabled(context, it) }
+        if (enabled.size == 1) return@runCatching
+        val explicit = enabled.firstOrNull {
+            it != AppIcon.Default &&
+                pm.getComponentEnabledSetting(component(context, it)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }
+        set(context, explicit ?: AppIcon.Default)
     }
 
     private fun component(context: Context, icon: AppIcon) = ComponentName(context.packageName, icon.alias)

@@ -64,7 +64,6 @@ data class ChatUiState(
     /** Сообщения, удалённые в Telegram, но сохранённые режимом шпиона. */
     val deletedIds: Set<Long> = emptySet(),
     /** Сообщения, которые прямо сейчас «растворяются» перед удалением (анимация). */
-    val vanishingIds: Set<Long> = emptySet(),
     /** История правок: id сообщения -> прежние версии текста (от старых к новым). */
     val edits: Map<Long, List<EditRecord>> = emptyMap(),
     /** Когда собеседник прочитал исходящее сообщение (unix, сек). */
@@ -476,7 +475,6 @@ class ChatViewModel(
                     s.copy(
                         messages = s.messages.filterNot { it.id in event.removedIds },
                         deletedIds = s.deletedIds + event.keptIds,
-                        vanishingIds = s.vanishingIds - event.removedIds,
                     )
                 }
             }
@@ -676,6 +674,18 @@ class ChatViewModel(
         }
     }
 
+    /** Двойной тап: ставим [preferred], если разрешена в чате, иначе первую разрешённую; если реакций нет — ничего. */
+    fun quickReact(messageId: Long, preferred: String) {
+        viewModelScope.launch {
+            val allowed = availableReactions(messageId)
+            val emoji = when {
+                allowed == null || preferred in allowed -> preferred
+                else -> allowed.firstOrNull { it != app.yougram.feature.chat.data.PAID_REACTION } ?: return@launch
+            }
+            react(messageId, emoji)
+        }
+    }
+
     /** Эмодзи-реакции, разрешённые для сообщения; null — не удалось узнать. */
     suspend fun availableReactions(messageId: Long): List<String>? =
         repository.availableReactions(chatId, messageId)
@@ -685,20 +695,13 @@ class ChatViewModel(
         if (trimmed.isNotEmpty()) action { repository.editText(chatId, messageId, trimmed) }
     }
 
-    /** Удаление с анимацией: сперва пузырь плавно растворяется, затем сообщение уходит и список сдвигается. */
+    /** Удаление сообщения: пузырь просто уходит из списка (пыль остаётся только для текста в поле ввода). */
     fun delete(messageId: Long) {
         viewModelScope.launch {
-            _state.update { it.copy(vanishingIds = it.vanishingIds + messageId) }
-            delay(VANISH_MS.toLong())
             try {
                 repository.deleteMessage(chatId, messageId)
             } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        vanishingIds = it.vanishingIds - messageId,
-                        error = e.message ?: tr("Не удалось выполнить действие"),
-                    )
-                }
+                _state.update { it.copy(error = e.message ?: tr("Не удалось выполнить действие")) }
             }
         }
     }
@@ -748,6 +751,35 @@ class ChatViewModel(
     val scheduled: StateFlow<List<ScheduledItem>> = _scheduled.asStateFlow()
 
     fun refreshScheduled() = action { _scheduled.value = repository.scheduledMessages(chatId) }
+
+    /** Удаляет личный чат у себя и закрывает экран. */
+    fun deleteChat(onDone: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.removeChat(chatId)
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: tr("Не удалось выполнить действие")) }
+            }
+        }
+    }
+
+    /** Блокирует собеседника (в личном чате id чата = id пользователя/бота), убирает чат и закрывает экран. */
+    fun blockAndDelete(onDone: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                repository.setUserBlocked(chatId, true)
+                runCatching { repository.removeChat(chatId) }
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: tr("Не удалось выполнить действие")) }
+            }
+        }
+    }
 
     val groupCalls get() = repository.groupCalls
 
@@ -970,8 +1002,6 @@ class ChatViewModel(
     companion object {
         private const val HISTORY_TIMEOUT_MS = 12_000L
 
-        /** Длительность растворения пузыря перед удалением, мс. */
-        const val VANISH_MS = 220
         private const val MAX_JUMP_ROUNDS = 30
 
         fun factory(

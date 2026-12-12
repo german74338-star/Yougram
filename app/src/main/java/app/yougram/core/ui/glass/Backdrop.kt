@@ -1,5 +1,6 @@
 package app.yougram.core.ui.glass
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import app.yougram.core.settings.GlassSettings
 import app.yougram.core.ui.DeviceTier
 import app.yougram.core.ui.rememberDeviceTier
+import app.yougram.navbar.liquidGlass
 import kotlin.math.ceil
 
 /**
@@ -100,6 +102,8 @@ fun Modifier.glass(
     // Тип размытия берётся из общих настроек: панели с жёстко заданными настройками
     // (плеер, просмотр фото, звонок, вход) тоже используют выбранный пользователем алгоритм.
     val blurType = LocalGlass.current.blurType
+    // Жидкое стекло (Android 13+) заменяет размытие на всех панелях.
+    val liquid = LocalGlass.current.liquid && !lowTier && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     // Размытие 0 — сплошная панель.
     val blurOff = settings.blurRadius <= 0.5f
 
@@ -115,6 +119,19 @@ fun Modifier.glass(
             state.small.renderEffect =
                 if (key != null) blurRenderEffect(key.type, radiusPx / BLUR_DOWNSCALE, smallW.toFloat(), smallH.toFloat()) else null
         }
+    }
+
+    if (liquid) {
+        val solid = settings.opacity >= OPAQUE_THRESHOLD
+        return this.liquidGlass(
+            source = state.layer,
+            sourceOffset = { state.sourceOffset },
+            shape = shape,
+            tint = tint,
+            tintAlpha = if (solid) 1f else settings.opacity * 0.5f,
+            showBackdrop = !solid,
+            blurDp = LocalGlass.current.liquidBlur,
+        )
     }
 
     return this

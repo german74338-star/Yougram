@@ -51,20 +51,8 @@ fun SystemBarsGlass(
             backgroundContent?.invoke(this)
             content()
         }
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topInset)
-                .glass(backdrop, glass, RectangleShape),
-        )
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(bottomInset)
-                .glass(backdrop, glass, RectangleShape),
-        )
+        SystemBarBlur(backdrop, glass, atTop = true, inset = topInset, modifier = Modifier.align(Alignment.TopCenter))
+        SystemBarBlur(backdrop, glass, atTop = false, inset = bottomInset, modifier = Modifier.align(Alignment.BottomCenter))
         overlay?.invoke(this, backdrop)
     }
 }

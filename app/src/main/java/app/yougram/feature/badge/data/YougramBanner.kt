@@ -12,6 +12,9 @@ data class YougramBanner(
     val pattern: Int = 0,
     val shape: Int = 0,
 ) {
+    /** Баннер — своё фото с сервера Yougram Cloud; [palette] и [shape] служат подложкой, пока фото грузится. */
+    val isPhoto: Boolean get() = pattern == PATTERN_PHOTO
+
     /**
      * [badgeStyle] (0..3) — вид значка рядом с именем: пишется в два старших бита поля формы,
      * которые старые клиенты игнорируют (форма у них берётся по модулю [SHAPES]).
@@ -28,6 +31,8 @@ data class YougramBanner(
         const val PALETTES = 16
         const val PATTERNS = 6
         const val SHAPES = 4
+        /** Значение поля узора «фото». Старые клиенты возьмут 14 % 6 = 2 (полосы) — мягкий откат. */
+        const val PATTERN_PHOTO = 14
 
         /** Невидимые символы из того же блока, что и метка Yougram. */
         internal const val ALPHABET = "\u2061\u2062\u2063\u2064"
@@ -51,10 +56,11 @@ data class YougramBanner(
             var bits = 0
             for (i in 0 until PAYLOAD_LENGTH) bits = bits or (ALPHABET.indexOf(text[start + i]) shl (2 * i))
             // Поле узора = 15 означает «баннера нет» (в хвосте только версия клиента).
-            if (((bits shr 4) and 15) == 15) return null
+            val rawPattern = (bits shr 4) and 15
+            if (rawPattern == 15) return null
             return YougramBanner(
                 palette = (bits and 15) % PALETTES,
-                pattern = ((bits shr 4) and 15) % PATTERNS,
+                pattern = if (rawPattern == PATTERN_PHOTO) PATTERN_PHOTO else rawPattern % PATTERNS,
                 shape = ((bits shr 8) and 15) % SHAPES,
             )
         }

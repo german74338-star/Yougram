@@ -84,6 +84,9 @@ class AppContainer(private val context: Context, previous: AppContainer? = null)
     val groupAdmin = GroupAdminRepository(telegram)
     val chatRepository = ChatRepository(telegram, appScope, settings, spy, context.applicationContext, plugins)
     val wallpaperSync = app.yougram.feature.chat.data.WallpaperSync(telegram, appScope, settings, context.applicationContext)
+    /** Сервер Yougram Cloud: фото-баннеры и копии настроек. */
+    val cloud = app.yougram.core.cloud.YougramCloud(telegram, context.applicationContext)
+    val photoBanners = app.yougram.feature.badge.data.PhotoBannerRepository(cloud, appScope, context.applicationContext, chatRepository.ownUserId)
     val autoReply = app.yougram.feature.extras.AutoReplyManager(context.applicationContext, appScope, chatRepository)
 
     /** API плагинов: команды, пункты меню, хуки. UI читает pluginApi.commands / pluginApi.actions. */
@@ -117,6 +120,12 @@ class AppContainer(private val context: Context, previous: AppContainer? = null)
         plugins.loadAll()
         // После очистки переписок TDLib нужно открыть заново в обычном режиме (заодно сожмётся база).
         telegram.onLocalChatsDropped = { accountManager.reloadCurrent() }
+        // У кого в bio флаг фото-баннера — подгружаем картинку с сервера.
+        appScope.launch {
+            chatRepository.banners.collect { map ->
+                map.forEach { (userId, banner) -> if (banner.isPhoto) photoBanners.request(userId) }
+            }
+        }
         telegram.start()
         // Прокси из настроек (в том числе заданный на экране входа) передаём в TDLib при каждом изменении.
         appScope.launch {

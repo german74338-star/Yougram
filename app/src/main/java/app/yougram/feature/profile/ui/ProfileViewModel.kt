@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 data class ProfileUiState(
@@ -27,6 +28,9 @@ data class ProfileUiState(
     val details: ProfileDetails? = null,
     /** Последние сообщения чата, из них собираются вкладки «Медиа», «Файлы», «Ссылки». */
     val shared: List<MessageItem> = emptyList(),
+    /** Все файлы и ссылки чата (серверный поиск), чтобы вкладки не зависели от последних 200 сообщений. */
+    val sharedFiles: List<MessageItem> = emptyList(),
+    val sharedLinks: List<MessageItem> = emptyList(),
     /** Треки из профиля пользователя (без аудио из переписки). */
     val profileMusic: List<MediaItem> = emptyList(),
     val sharedLoading: Boolean = true,
@@ -69,8 +73,10 @@ class ProfileViewModel(
             _state.update { it.copy(profileMusic = music) }
         }
         viewModelScope.launch {
-            val items = runCatching { repository.sharedMessages(chatId) }.getOrDefault(emptyList())
-            _state.update { it.copy(shared = items, sharedLoading = false) }
+            val recent = async { runCatching { repository.sharedMessages(chatId) }.getOrDefault(emptyList()) }
+            val files = async { runCatching { repository.sharedFiles(chatId) }.getOrDefault(emptyList()) }
+            val links = async { runCatching { repository.sharedLinks(chatId) }.getOrDefault(emptyList()) }
+            _state.update { it.copy(shared = recent.await(), sharedFiles = files.await(), sharedLinks = links.await(), sharedLoading = false) }
         }
     }
 

@@ -39,7 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
+import app.yougram.core.ui.dustVanish
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +114,7 @@ fun ChatListScreen(
     val all = remember(allChats, hiddenIds) { if (hiddenIds.isEmpty()) allChats else allChats.filter { it.id !in hiddenIds } }
     val folders by viewModel.folders.collectAsState()
     val selection by viewModel.selected.collectAsState()
+    val vanishing by viewModel.vanishing.collectAsState()
     val error by viewModel.error.collectAsState()
 
     // Папка могла исчезнуть, пока страница ещё на экране: тогда показываем общий список.
@@ -202,6 +204,8 @@ fun ChatListScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // Удаление чата: строка рассыпается «пылью», как сообщения.
+                        .dustVanish(chat.id in vanishing)
                         // Появление строки при прокрутке.
                         .lazyItemAppear(listState, chat.id)
                         .graphicsLayer { translationX = shownX }
@@ -346,7 +350,7 @@ private fun EmptyChats(modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.ChatBubbleOutline,
+                Icons.Filled.Forum,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(48.dp),

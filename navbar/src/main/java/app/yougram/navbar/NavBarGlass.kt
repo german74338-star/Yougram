@@ -102,6 +102,19 @@ fun Modifier.navGlass(
         }
     }
 
+    if (settings.liquid && state != null && liquidGlassSupported) {
+        val solid = settings.opacity >= OPAQUE_THRESHOLD
+        return this.liquidGlass(
+            source = state.layer,
+            sourceOffset = { state.sourceOffset },
+            shape = shape,
+            tint = resolvedTint,
+            tintAlpha = if (solid) 1f else settings.opacity * 0.5f,
+            showBackdrop = !solid,
+            blurDp = settings.liquidBlur,
+        )
+    }
+
     return this
         .onGloballyPositioned { myOffset = it.positionInRoot() }
         .clip(shape)

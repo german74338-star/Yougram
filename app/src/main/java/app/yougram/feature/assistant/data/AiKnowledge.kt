@@ -233,7 +233,7 @@ object AiKnowledge {
     /** Короткая справка для системного промпта (≤ [maxChars] символов). */
     fun contextFor(query: String, maxChars: Int = 420): String {
         val best = find(query, 1).firstOrNull()?.first ?: return ""
-        return " Справка: ${best.text}".take(maxChars)
+        return "\n\nСправка: ${best.text}".take(maxChars)
     }
 
     /** Список разделов справки — для вопроса «что ты знаешь». */

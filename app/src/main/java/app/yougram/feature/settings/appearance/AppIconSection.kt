@@ -5,6 +5,16 @@ package app.yougram.feature.settings.appearance
 import app.yougram.core.i18n.tr
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +56,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
-import app.yougram.R
 import app.yougram.core.ui.DeviceTier
 import app.yougram.core.ui.rememberDeviceTier
 import app.yougram.core.util.AppIcon
@@ -52,7 +63,13 @@ import app.yougram.core.util.AppIconManager
 import app.yougram.feature.settings.component.SectionLabel
 import app.yougram.feature.settings.component.SettingGroup
 
-/** Выбор иконки приложения на рабочем столе: сетка плиток 2×N, выбранная плитка с «живой» формой. */
+/** Ширина плитки: значок 64dp + по 8dp с боков. В ряд помещается столько плиток, сколько влезает по ширине. */
+private val TILE_WIDTH = 80.dp
+
+/**
+ * Выбор иконки приложения (Material 3 Expressive): крупный «герой» с выбранной иконкой в форме-печенье
+ * и названием, ниже сетка плиток; выбранная плитка принимает выразительную форму и пружинит при нажатии.
+ */
 @Composable
 fun AppIconSection() {
     val context = LocalContext.current
@@ -76,19 +93,19 @@ fun AppIconSection() {
 
     SectionLabel("Иконка приложения")
     SettingGroup {
+        item { IconHero(selected) }
         item {
             FlowRow(
-                modifier = Modifier.padding(12.dp).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = 2,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 AppIcon.entries.forEach { icon ->
                     AppIconTile(
                         icon = icon,
                         selected = selected == icon,
                         onClick = { choose(icon) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.width(TILE_WIDTH),
                     )
                 }
             }
@@ -97,12 +114,64 @@ fun AppIconSection() {
 }
 
 @Composable
+private fun IconHero(icon: AppIcon) {
+    val scheme = MaterialTheme.colorScheme
+    val low = rememberDeviceTier() == DeviceTier.Low
+    val fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(136.dp)
+                .clip((if (low) MaterialShapes.Cookie9Sided else MaterialShapes.Cookie12Sided).toShape())
+                .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = { fadeIn(fadeInSpec) togetherWith fadeOut(fadeOutSpec) },
+                label = "heroIcon",
+            ) { target ->
+                IconPreview(target, MaterialShapes.Cookie9Sided.toShape(), 104.dp)
+            }
+        }
+        AnimatedContent(
+            targetState = icon,
+            transitionSpec = { fadeIn(fadeInSpec) togetherWith fadeOut(fadeOutSpec) },
+            label = "heroText",
+            modifier = Modifier.padding(top = 14.dp),
+        ) { target ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(target.title, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center)
+                Text(
+                    target.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppIconTile(icon: AppIcon, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
     val container by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.6f),
+        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "iconTile",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.9f else if (selected) 1.06f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "iconTileScale",
     )
     val low = rememberDeviceTier() == DeviceTier.Low
     val previewShape: Shape =
@@ -110,47 +179,43 @@ private fun AppIconTile(icon: AppIcon, selected: Boolean, onClick: () -> Unit, m
 
     Column(
         modifier
-            .clip(MaterialTheme.shapes.large)
+            .clip(RoundedCornerShape(28.dp))
             .background(container)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, interactionSource = source, indication = null, onClick = onClick)
             .semantics { contentDescription = "${icon.title}. ${icon.subtitle}" }
-            .padding(16.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box {
-            IconPreview(icon, previewShape)
+        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
+            IconPreview(icon, previewShape, 64.dp)
             if (selected) {
                 Box(
-                    Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(scheme.primary),
+                    Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(scheme.primary),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(14.dp))
                 }
             }
         }
         Text(
             icon.title,
-            style = MaterialTheme.typography.labelLargeEmphasized,
+            style = if (selected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
+            color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun IconPreview(icon: AppIcon, shape: Shape) {
+private fun IconPreview(icon: AppIcon, shape: Shape, size: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
     val bitmap = remember(icon) {
-        val res = when (icon) {
-            AppIcon.Classic -> R.mipmap.ic_launcher
-            AppIcon.Neon -> R.mipmap.ic_launcher_neon
-            AppIcon.Blue -> R.mipmap.ic_launcher_blue
-            AppIcon.Green -> R.mipmap.ic_launcher_green
-        }
-        ContextCompat.getDrawable(context, res)?.toBitmap(192, 192)?.asImageBitmap()
+        ContextCompat.getDrawable(context, icon.iconRes)?.toBitmap(256, 256)?.asImageBitmap()
     }
     if (bitmap != null) {
-        Image(bitmap, contentDescription = null, modifier = Modifier.size(72.dp).clip(shape))
+        Image(bitmap, contentDescription = null, modifier = Modifier.size(size).clip(shape))
     }
 }

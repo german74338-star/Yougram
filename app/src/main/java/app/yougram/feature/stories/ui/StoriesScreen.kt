@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
+import app.yougram.core.ui.dustOnClear
 import app.yougram.core.ui.component.LoadingIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -265,18 +266,22 @@ fun StoriesScreen(viewModel: StoryViewerViewModel, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
             if (item != null && item.supported && item.mediaPath != null) {
                 if (item.isVideo) {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                setVideoPath(item.mediaPath)
-                                setOnPreparedListener { mp -> mp.isLooping = false; videoMs = mp.duration }
-                            }
-                        },
-                        update = { v ->
-                            if (holding) { if (v.isPlaying) v.pause() } else if (!v.isPlaying) v.start()
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    // key: без него при переходе к следующей видео-истории VideoView переиспользуется и крутит старое видео.
+                    androidx.compose.runtime.key(s.key, item.mediaPath) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    setVideoPath(item.mediaPath)
+                                    setOnPreparedListener { mp -> mp.isLooping = false; videoMs = mp.duration }
+                                }
+                            },
+                            update = { v ->
+                                if (holding) { if (v.isPlaying) v.pause() } else if (!v.isPlaying) v.start()
+                            },
+                            onRelease = { v -> v.stopPlayback() },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 } else {
                     val bitmap = rememberFileBitmap(item.mediaPath, 1920)
                     if (bitmap != null) {
@@ -300,7 +305,7 @@ fun StoriesScreen(viewModel: StoryViewerViewModel, onBack: () -> Unit) {
                 .fillMaxSize()
                 .pointerInput(s.key) {
                     detectTapGestures(
-                        onPress = { held = true; tryAwaitRelease(); held = false },
+                        onPress = { held = true; try { tryAwaitRelease() } finally { held = false } },
                         onTap = { pos ->
                             if (replyFocused) { focus.clearFocus(); return@detectTapGestures }
                             if (pos.x < size.width * 0.33f) {
@@ -441,7 +446,7 @@ fun StoriesScreen(viewModel: StoryViewerViewModel, onBack: () -> Unit) {
                         textStyle = TextStyle(color = Color.White, fontSize = 16.sp, fontFamily = androidx.compose.material3.MaterialTheme.typography.bodyLarge.fontFamily),
                         cursorBrush = SolidColor(Color.White),
                         maxLines = 4,
-                        modifier = Modifier.weight(1f).onFocusChanged { replyFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).onFocusChanged { replyFocused = it.isFocused }.dustOnClear(reply),
                         decorationBox = { inner ->
                             Box(
                                 Modifier

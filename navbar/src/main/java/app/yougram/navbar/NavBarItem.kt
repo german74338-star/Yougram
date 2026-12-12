@@ -21,4 +21,8 @@ data class NavBarGlassSettings(
     val opacity: Float = 0.45f,
     /** true — Kawase (Android 13+), false — гауссово размытие. */
     val kawase: Boolean = false,
+    /** true — жидкое стекло вместо размытия (Android 13+). */
+    val liquid: Boolean = false,
+    /** Размытие внутри жидкого стекла, dp. */
+    val liquidBlur: Float = DEFAULT_LIQUID_BLUR_DP,
 )

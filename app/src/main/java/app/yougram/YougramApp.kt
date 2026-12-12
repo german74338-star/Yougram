@@ -30,6 +30,7 @@ class YougramApp : Application() {
         // Нативный tgcalls читает контекст из этого поля.
         org.telegram.messenger.ApplicationLoader.applicationContext = applicationContext
         app.yougram.core.i18n.Localization.init(this)
+        app.yougram.core.util.AppIconManager.normalize(this)
         // Служебный процесс перезапуска не должен поднимать TDLib: база аккаунта занята основным процессом.
         if (getProcessName().endsWith(":restart")) return
         app.yougram.feature.splash.ui.HalloweenEvent.init(this)

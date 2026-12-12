@@ -32,14 +32,49 @@ enum class AiModel(
         "deepseek", "DeepSeek R1 Distill 1.5B", 1800, AiChatTemplate.DEEPSEEK, 4096, 6,
         "Умеет рассуждать, но отвечает дольше и греет телефон. Нужно от 6 ГБ ОЗУ.",
         BuildConfig.AI_URL_DEEPSEEK, BuildConfig.AI_SIZE_DEEPSEEK,
+    ),
+
+    /** Модель, выбранная пользователем: любой файл .task с устройства. Название/шаблон/контекст — см. [CustomModelConfig]. */
+    CUSTOM(
+        "custom", "Своя модель", 0, AiChatTemplate.GEMMA, 1280, 0,
+        "Любой файл .task (MediaPipe LLM) с вашего устройства.",
+        "", 0L,
     );
 
-    val configured: Boolean get() = url.startsWith("https://")
+    val configured: Boolean get() = this == CUSTOM || url.startsWith("https://")
 
     companion object {
         /** Первая модель, для которой задана ссылка (иначе Qwen). */
-        val DEFAULT: AiModel get() = entries.firstOrNull { it.configured } ?: QWEN
+        val DEFAULT: AiModel get() = entries.firstOrNull { it != CUSTOM && it.configured } ?: QWEN
 
         fun fromId(id: String?): AiModel = entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
+/** Настройки своей модели (.task). Шаблон чата обязан соответствовать модели, иначе ответы будут бессмысленными. */
+data class CustomModelConfig(
+    val name: String = "",
+    val template: AiChatTemplate = AiChatTemplate.GEMMA,
+    /** Контекст в токенах (вход + ответ). Для файлов вида *_ekv1280.task — 1280. */
+    val maxTokens: Int = 4096,
+    /** Свой системный промпт; пусто — встроенный. */
+    val systemPrompt: String = "",
+) {
+    companion object {
+        const val MIN_TOKENS = 512
+        const val MAX_TOKENS = 32768
+
+        /** Подбирает шаблон и контекст по имени файла (qwen / deepseek / ekvNNNN). */
+        fun guess(fileName: String): CustomModelConfig {
+            val n = fileName.lowercase()
+            val template = when {
+                "deepseek" in n -> AiChatTemplate.DEEPSEEK
+                "qwen" in n || "chatml" in n || "smollm" in n -> AiChatTemplate.CHATML
+                else -> AiChatTemplate.GEMMA
+            }
+            val ctx = Regex("ekv(\\d{3,5})").find(n)?.groupValues?.get(1)?.toIntOrNull()
+                ?.coerceIn(MIN_TOKENS, MAX_TOKENS) ?: 4096
+            return CustomModelConfig(name = fileName.removeSuffix(".task").removeSuffix(".TASK"), template = template, maxTokens = ctx)
+        }
     }
 }

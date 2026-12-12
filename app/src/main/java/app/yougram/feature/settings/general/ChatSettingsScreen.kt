@@ -100,6 +100,7 @@ import app.yougram.core.ui.component.saveChatWallpaper
 import app.yougram.core.ui.theme.Accents
 import app.yougram.feature.settings.SettingsPage
 import app.yougram.feature.settings.component.ChoiceDialog
+import app.yougram.feature.settings.component.ConnectedChoiceGroup
 import app.yougram.feature.settings.component.DotSlider
 import app.yougram.feature.settings.component.SectionLabel
 import app.yougram.feature.settings.component.SettingGroup
@@ -253,6 +254,26 @@ fun ChatSettingsScreen(
             }
         }
         SettingsFootnote("Включено — кнопка поиска в верхней панели. Выключено — рядом с нижней панелью вкладок.")
+
+        SectionLabel("Быстрая реакция")
+        SettingGroup {
+            item {
+                SettingRow(
+                    title = "Реакция по двойному тапу",
+                    subtitle = if (prefs.doubleTapReaction.isEmpty()) "Выключена" else prefs.doubleTapReaction,
+                    belowFullWidth = true,
+                    below = {
+                        ConnectedChoiceGroup(
+                            options = listOf("", "❤️", "👍", "🔥", "😂", "😮", "😢", "👎"),
+                            selected = prefs.doubleTapReaction,
+                            label = { if (it.isEmpty()) "Выкл" else it },
+                            onSelect = { e -> update { it.copy(doubleTapReaction = e) } },
+                        )
+                    },
+                )
+            }
+        }
+        SettingsFootnote("Двойной тап по сообщению ставит эту реакцию, повторный снимает её. Если в чате она запрещена, ставится первая разрешённая.")
 
         SectionLabel("Истории")
         SettingGroup {

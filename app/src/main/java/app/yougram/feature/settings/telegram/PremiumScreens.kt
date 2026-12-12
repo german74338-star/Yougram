@@ -49,7 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import app.yougram.core.ui.component.OutlinedTextField
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -281,7 +281,7 @@ fun GiftSheet(repository: ChatRepository, onOpenChat: (Long) -> Unit, onDismiss:
                 }
             }
             // Поиск: заливка вместо контура, полностью скруглённая «таблетка», кнопка очистки.
-            androidx.compose.material3.TextField(
+            app.yougram.core.ui.component.TextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),

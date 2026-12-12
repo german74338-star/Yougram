@@ -14,6 +14,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.Crossfade
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material.icons.filled.Download
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import app.yougram.core.ui.component.LoadingIndicator
 import app.yougram.core.ui.component.LinearWavyProgressIndicator
 import kotlinx.coroutines.delay
@@ -42,7 +48,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import app.yougram.core.ui.component.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import app.yougram.plugin.PluginFeedback
 import app.yougram.plugin.PluginRating
@@ -86,7 +92,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextField
+import app.yougram.core.ui.component.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -494,10 +500,10 @@ private fun StoreCard(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
-    val topTarget = if (connected && index > 0) 6.dp else 28.dp
-    val bottomTarget = if (connected && index < count - 1) 6.dp else 28.dp
-    val top by animateDpAsState(if (pressed) 34.dp else topTarget, spec, label = "storeTop")
-    val bottom by animateDpAsState(if (pressed) 34.dp else bottomTarget, spec, label = "storeBottom")
+    val topTarget = if (connected && index > 0) 4.dp else 20.dp
+    val bottomTarget = if (connected && index < count - 1) 4.dp else 20.dp
+    val top by animateDpAsState(if (pressed) 26.dp else topTarget, spec, label = "storeTop")
+    val bottom by animateDpAsState(if (pressed) 26.dp else bottomTarget, spec, label = "storeBottom")
     val shape = RoundedCornerShape(
         topStart = top.coerceAtLeast(0.dp), topEnd = top.coerceAtLeast(0.dp),
         bottomStart = bottom.coerceAtLeast(0.dp), bottomEnd = bottom.coerceAtLeast(0.dp),
@@ -507,72 +513,88 @@ private fun StoreCard(
         shape = shape,
         color = plateColor(PlateArea.Settings),
         interactionSource = source,
-        modifier = modifier.fillMaxWidth().padding(bottom = if (connected) 0.dp else 6.dp),
+        modifier = modifier.fillMaxWidth().padding(bottom = if (connected) 0.dp else 4.dp),
     ) {
         Column(
             Modifier
                 .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StoreIcon(plugin, 56.dp)
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(
-                        plugin.name,
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        tr("Разработчик: {0}", plugin.developerLabel()) + " · v${plugin.version}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TrustBadge(plugin.verified, Modifier.padding(top = 2.dp))
-                    rating?.let { RatingLine(it, Modifier.padding(top = 4.dp)) }
-                }
-            }
-            if (plugin.description.isNotBlank()) {
-                Text(
-                    plugin.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (plugin.category.isNotBlank()) {
-                    StoreChip(plugin.category)
-                    Spacer(Modifier.width(6.dp))
-                }
-                if (plugin.size > 0) {
-                    StoreChip(Formatter.formatShortFileSize(context, plugin.size))
-                }
-            }
-            // Кнопка действия — отдельной строкой под категорией и размером, на всю ширину карточки.
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                StoreActionButton(plugin, installedVersion, progress, Modifier.weight(1f)) { onInstall() }
-                if (installedVersion != null) {
-                    IconButton(onClick = onDelete, enabled = progress == null) {
+                Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+                    // 1 ряд: название (шрифт на треть крупнее, чем в рядах 2 и 3)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            plugin.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         Icon(
-                            Icons.Filled.DeleteOutline,
-                            contentDescription = tr("Удалить"),
-                            tint = MaterialTheme.colorScheme.error,
+                            if (plugin.verified) Icons.Filled.Verified else Icons.Filled.Warning,
+                            contentDescription = if (plugin.verified) "Доверенный разработчик" else "Не проверен",
+                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
+                            tint = if (plugin.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         )
                     }
+                    // 2 ряд: категория, автор
+                    val row2 = listOf(plugin.category, plugin.developerLabel()).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (row2.isNotEmpty()) {
+                        Text(
+                            row2,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    // 3 ряд: оценка, вес
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        rating?.let {
+                            Icon(
+                                Icons.Filled.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                            )
+                            Text(
+                                it.toCompactLabel(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp, end = if (plugin.size > 0) 8.dp else 0.dp),
+                                maxLines = 1,
+                            )
+                        }
+                        if (plugin.size > 0) {
+                            Text(
+                                Formatter.formatShortFileSize(context, plugin.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
+                StoreActionTextButton(plugin, installedVersion, progress, onInstall, onDelete, Modifier.padding(end = 6.dp))
             }
             progress?.let { v ->
-                Spacer(Modifier.height(10.dp))
-                if (v < 0f) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                else LinearWavyProgressIndicator(progress = { v }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.padding(end = 6.dp)) {
+                    if (v < 0f) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                    else LinearWavyProgressIndicator(progress = { v }, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }
 }
+
+private fun PluginRating.toCompactLabel(): String = java.util.Locale.US.let { String.format(it, "%.1f", avg) }
 
 @Composable
 private fun StoreChip(text: String) {
@@ -605,38 +627,68 @@ private fun TrustBadge(verified: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+private enum class StoreAction { Install, Update, Delete, Busy }
+
+/**
+ * Текстовая кнопка действия без иконки: «Установить» / «Обновить» — светлая (тональная);
+ * когда плагин установлен и актуален, она плавно перекрашивается в красную «Удалить».
+ */
 @Composable
-private fun StoreActionButton(
+private fun StoreActionTextButton(
     plugin: StorePlugin,
     installedVersion: String?,
     progress: Float?,
-    modifier: Modifier = Modifier,
     onInstall: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 40.dp,
 ) {
-    val canAct = progress == null && (installedVersion == null || PluginStore.isNewer(plugin.version, installedVersion))
-    val label = when {
-        progress != null -> if (progress < 0f) "Установка…" else "Загрузка…"
-        installedVersion == null -> "Установить"
-        PluginStore.isNewer(plugin.version, installedVersion) -> "Обновить"
-        else -> "Установлено"
+    val scheme = MaterialTheme.colorScheme
+    val action = when {
+        progress != null -> StoreAction.Busy
+        installedVersion == null -> StoreAction.Install
+        PluginStore.isNewer(plugin.version, installedVersion) -> StoreAction.Update
+        else -> StoreAction.Delete
     }
-    val icon = when {
-        progress != null -> null
-        installedVersion == null -> Icons.Filled.Download
-        canAct -> Icons.Filled.Update
-        else -> Icons.Filled.CheckCircle
-    }
-    val content: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Crossfade(icon, label = "storeActionIcon") { i ->
-                if (i != null) Icon(i, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+    val spec = MaterialTheme.motionScheme.defaultEffectsSpec<androidx.compose.ui.graphics.Color>()
+    val container by animateColorAsState(if (action == StoreAction.Delete) scheme.error else scheme.secondaryContainer, spec, label = "storeActionBg")
+    val content by animateColorAsState(if (action == StoreAction.Delete) scheme.onError else scheme.onSecondaryContainer, spec, label = "storeActionFg")
+    Button(
+        onClick = {
+            when (action) {
+                StoreAction.Install, StoreAction.Update -> onInstall()
+                StoreAction.Delete -> onDelete()
+                StoreAction.Busy -> Unit
             }
-            Crossfade(label, label = "storeActionLabel") { Text(it) }
+        },
+        enabled = action != StoreAction.Busy,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = container, contentColor = content,
+            disabledContainerColor = container, disabledContentColor = content.copy(alpha = 0.7f),
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier.heightIn(min = minHeight).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+    ) {
+        AnimatedContent(
+            targetState = action,
+            transitionSpec = {
+                (fadeIn(spring(stiffness = Spring.StiffnessMedium)) + scaleIn(initialScale = 0.8f)) togetherWith
+                    fadeOut(spring(stiffness = Spring.StiffnessMedium)) using SizeTransform(clip = false)
+            },
+            label = "storeActionLabel",
+        ) { a ->
+            Text(
+                when (a) {
+                    StoreAction.Install -> tr("Установить")
+                    StoreAction.Update -> tr("Обновить")
+                    StoreAction.Delete -> tr("Удалить")
+                    StoreAction.Busy -> if ((progress ?: 0f) < 0f) tr("Установка…") else tr("Загрузка…")
+                },
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
         }
     }
-    // Главное действие — акцентная пилюля, «Установлено» и ход загрузки — тональная.
-    if (canAct) Button(onClick = onInstall, modifier = modifier.heightIn(min = 48.dp)) { content() }
-    else FilledTonalButton(onClick = onInstall, enabled = false, modifier = modifier.heightIn(min = 48.dp)) { content() }
 }
 
 /** Иконка плагина: картинка и признак «одноцветная» (такую красим в акцентный цвет). */
@@ -705,7 +757,7 @@ private fun StoreIcon(plugin: StorePlugin, size: androidx.compose.ui.unit.Dp) {
     Box(
         Modifier
             .size(size)
-            .clip((if (size >= 72.dp) MaterialShapes.Cookie9Sided else MaterialShapes.Cookie6Sided).toShape())
+            .clip(RoundedCornerShape(size * 0.24f))
             .background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center,
     ) {
@@ -1030,7 +1082,7 @@ private fun PluginDetailsSheet(
         ) {
             StoreAppear(0) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    StoreIcon(plugin, 88.dp)
+                    StoreIcon(plugin, 104.dp)
                     Column(Modifier.padding(start = 16.dp).weight(1f)) {
                         Text(plugin.name, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -1053,8 +1105,9 @@ private fun PluginDetailsSheet(
             }
             StoreAppear(2) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoreActionButton(plugin, installedVersion, progress, Modifier.weight(1f)) { onInstall() }
-                    if (installedVersion != null) {
+                    StoreActionTextButton(plugin, installedVersion, progress, onInstall, onDelete, Modifier.weight(1f), minHeight = 48.dp)
+                    // «Удалить» уже в главной кнопке, когда плагин актуален; рядом оставляем только при доступном обновлении.
+                    if (installedVersion != null && PluginStore.isNewer(plugin.version, installedVersion)) {
                         FilledTonalIconButton(
                             onClick = onDelete,
                             enabled = progress == null,
@@ -1071,9 +1124,10 @@ private fun PluginDetailsSheet(
                 if (v < 0f) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                 else LinearWavyProgressIndicator(progress = { v }, modifier = Modifier.fillMaxWidth())
             }
-            if (plugin.longDescription.isNotBlank()) {
+            val aboutText = plugin.longDescription.ifBlank { plugin.description }
+            if (aboutText.isNotBlank()) {
                 StoreAppear(3) {
-                    StoreSection(tr("О плагине")) { Text(plugin.longDescription, style = MaterialTheme.typography.bodyLarge) }
+                    StoreSection(tr("О плагине")) { Text(aboutText, style = MaterialTheme.typography.bodyLarge) }
                 }
             }
             if (plugin.permissions.isNotEmpty()) {

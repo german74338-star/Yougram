@@ -39,6 +39,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.launch
 
 /** Список запланированных сообщений чата: отправить сейчас, изменить время, удалить. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,6 +53,7 @@ fun ScheduledMessagesSheet(
     onDelete: (Long) -> Unit,
 ) {
     var editingId by remember { mutableStateOf<Long?>(null) }
+    // Удаляемые записи сперва рассыпаются «пылью», и только потом уходят из списка.
     val formatter = remember {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
     }

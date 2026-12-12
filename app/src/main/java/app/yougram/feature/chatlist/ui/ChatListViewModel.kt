@@ -51,7 +51,33 @@ class ChatListViewModel(private val repository: ChatRepository) : ViewModel() {
 
     fun archiveSelected() = forSelected { repository.setChatArchived(it.id, true) }
 
-    fun deleteSelected() = forSelected { repository.removeChat(it.id) }
+    private val _vanishing = MutableStateFlow<Set<Long>>(emptySet())
+    /** Чаты, которые прямо сейчас рассыпаются «пылью»: строка ещё в списке, но уже исчезает. */
+    val vanishing: StateFlow<Set<Long>> = _vanishing.asStateFlow()
+
+    /** Удаление с анимацией: сперва строка рассыпается, затем чат реально удаляется и список сдвигается. */
+    fun deleteSelected() {
+        val ids = selectedChats().map { it.id }.toSet()
+        if (ids.isEmpty()) return
+        clearSelection()
+        _vanishing.update { it + ids }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(app.yougram.core.ui.DUST_VANISH_MS.toLong())
+            forSelectedIds(ids) { repository.removeChat(it) }
+        }
+    }
+
+    private suspend fun forSelectedIds(ids: Set<Long>, action: suspend (Long) -> Unit) {
+        ids.forEach { id ->
+            try {
+                action(id)
+            } catch (e: Exception) {
+                _error.value = e.message
+            } finally {
+                _vanishing.update { it - id }
+            }
+        }
+    }
 
     /** Если все выбранные закреплены — открепляет, иначе закрепляет (в текущей папке). */
     fun pinSelected() {
@@ -89,6 +115,8 @@ class ChatListViewModel(private val repository: ChatRepository) : ViewModel() {
     // Состояние подгрузки ведётся отдельно для главного списка (ключ null) и для каждой папки.
     private val loading = HashSet<Int?>()
     private val allLoaded = HashSet<Int?>()
+    /** Подряд неудачных загрузок: после сбоя (нет сети, TDLib ещё не готов) список перезапрашивается сам. */
+    private var failures = 0
 
     init {
         loadMore()
@@ -121,8 +149,19 @@ class ChatListViewModel(private val repository: ChatRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 if (!repository.loadChats(folderId = key)) allLoaded += key
+                failures = 0
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message
+                // Раньше после ошибки список оставался пустым до ручной прокрутки: пробуем снова с растущей паузой.
+                if (++failures <= MAX_RETRIES) {
+                    val wait = 2_000L * failures
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(wait)
+                        loadMore(key)
+                    }
+                }
             } finally {
                 loading -= key
             }
@@ -130,6 +169,8 @@ class ChatListViewModel(private val repository: ChatRepository) : ViewModel() {
     }
 
     companion object {
+        private const val MAX_RETRIES = 6
+
         fun factory(repository: ChatRepository): ViewModelProvider.Factory = viewModelFactory {
             initializer { ChatListViewModel(repository) }
         }

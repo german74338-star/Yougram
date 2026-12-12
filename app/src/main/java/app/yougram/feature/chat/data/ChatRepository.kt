@@ -140,8 +140,10 @@ import dev.g000sha256.tdl.dto.ReactionTypeCustomEmoji
 import dev.g000sha256.tdl.dto.ReactionTypeEmoji
 import dev.g000sha256.tdl.dto.ReactionTypePaid
 import dev.g000sha256.tdl.dto.PaidReactionTypeRegular
+import dev.g000sha256.tdl.dto.SearchMessagesFilterDocument
 import dev.g000sha256.tdl.dto.SearchMessagesFilterEmpty
 import dev.g000sha256.tdl.dto.SearchMessagesFilterPinned
+import dev.g000sha256.tdl.dto.SearchMessagesFilterUrl
 import dev.g000sha256.tdl.dto.Sticker as TdSticker
 import dev.g000sha256.tdl.dto.StickerFullTypeCustomEmoji
 import dev.g000sha256.tdl.dto.StickerTypeCustomEmoji
@@ -761,6 +763,9 @@ class ChatRepository(
 ) {
     private val client get() = telegram.client
 
+    /** Локальное прочтение для режима призрака (на сервер не отправляется). */
+    private val ghostRead = GhostReadStore(context)
+
     /** Голосовые чаты групп и каналов (без звука, см. [app.yougram.feature.calls.data.GroupCallRepository]). */
     val groupCalls: app.yougram.feature.calls.data.GroupCallRepository by lazy { app.yougram.feature.calls.data.GroupCallRepository(client) }
 
@@ -954,8 +959,53 @@ class ChatRepository(
     private val _newMessages = MutableSharedFlow<MessageItem>(extraBufferCapacity = 64)
     val newMessages: SharedFlow<MessageItem> = _newMessages.asSharedFlow()
 
+    /** Заносит чат из TDLib в состояние списка (по updateNewChat или при досинхронизации [syncKnownChats]). */
+    private suspend fun ingestChat(chat: dev.g000sha256.tdl.dto.Chat) {
+        if (_ownUserId.value == 0L) runCatching { _ownUserId.value = client.getMe().getOrThrow().id }
+        val order = chat.positions.firstOrNull { it.list is ChatListMain }?.order ?: 0L
+        val folderOrders = chat.positions
+            .mapNotNull { p -> (p.list as? ChatListFolder)?.let { it.chatFolderId to p.order } }
+            .toMap()
+        val archiveOrder = chat.positions.firstOrNull { it.list is ChatListArchive }?.order ?: 0L
+        val avatar = chat.photo?.small
+        val avatarDone = avatar?.local?.isDownloadingCompleted == true
+        val state = ChatState(
+            id = chat.id,
+            title = chat.displayTitle(),
+            lastMessage = chat.lastMessage?.toItem(),
+            unreadCount = chat.unreadCount,
+            order = order,
+            avatarFileId = avatar?.id,
+            avatarPath = if (avatarDone) avatar?.local?.path?.takeIf { it.isNotEmpty() } else null,
+            folderOrders = folderOrders,
+            archiveOrder = archiveOrder,
+            muted = chat.notificationSettings.muteFor > 0,
+            pinnedLists = chat.positions.filter { it.isPinned }.mapNotNull { pinKey(it.list) }.toSet(),
+            lastReadOutboxId = chat.lastReadOutboxMessageId,
+        )
+        chatStates.update { it + (chat.id to state) }
+        // Аватарку и последнее сообщение подтягиваем лениво: только когда чат показан на экране.
+        if (avatar != null && !avatarDone) lazyAvatars.add(avatar.id)
+        publish()
+    }
+
+    /**
+     * Чаты, которые TDLib уже загрузил, но updateNewChat по ним пришёл, пока подписки ещё не было
+     * (например, при пересборке контейнера или смене аккаунта), в список не попадают, а повторно TDLib их не присылает:
+     * loadChats отвечает 404 «всё загружено» — и список остаётся пустым. Здесь такие чаты добираются вручную.
+     */
+    private suspend fun syncKnownChats(list: dev.g000sha256.tdl.dto.ChatList) {
+        val ids = (client.getChats(chatList = list, limit = 500) as? TdlResult.Success)?.result?.chatIds ?: return
+        for (id in ids) {
+            if (id in chatStates.value) continue
+            val chat = (client.getChat(chatId = id) as? TdlResult.Success)?.result ?: continue
+            ingestChat(chat)
+        }
+    }
+
     /** Подписки нужно оформить до первого запроса, поэтому вызывается из AppContainer.start(). */
     fun start() {
+        scope.launch { ghostRead.marks.collect { publish() } }
         scope.launch {
             client.savedMessagesTopicUpdates.collect { update ->
                 savedTopicRaw[update.topic.id] = update.topic
@@ -970,35 +1020,7 @@ class ChatRepository(
             }
         }
         scope.launch {
-            client.newChatUpdates.collect { update ->
-                if (_ownUserId.value == 0L) runCatching { _ownUserId.value = client.getMe().getOrThrow().id }
-                val chat = update.chat
-                val order = chat.positions.firstOrNull { it.list is ChatListMain }?.order ?: 0L
-                val folderOrders = chat.positions
-                    .mapNotNull { p -> (p.list as? ChatListFolder)?.let { it.chatFolderId to p.order } }
-                    .toMap()
-                val archiveOrder = chat.positions.firstOrNull { it.list is ChatListArchive }?.order ?: 0L
-                val avatar = chat.photo?.small
-                val avatarDone = avatar?.local?.isDownloadingCompleted == true
-                val state = ChatState(
-                    id = chat.id,
-                    title = chat.displayTitle(),
-                    lastMessage = chat.lastMessage?.toItem(),
-                    unreadCount = chat.unreadCount,
-                    order = order,
-                    avatarFileId = avatar?.id,
-                    avatarPath = if (avatarDone) avatar?.local?.path?.takeIf { it.isNotEmpty() } else null,
-                    folderOrders = folderOrders,
-                    archiveOrder = archiveOrder,
-                    muted = chat.notificationSettings.muteFor > 0,
-                    pinnedLists = chat.positions.filter { it.isPinned }.mapNotNull { pinKey(it.list) }.toSet(),
-                    lastReadOutboxId = chat.lastReadOutboxMessageId,
-                )
-                chatStates.update { it + (chat.id to state) }
-                // Аватарку и последнее сообщение подтягиваем лениво: только когда чат показан на экране.
-                if (avatar != null && !avatarDone) lazyAvatars.add(avatar.id)
-                publish()
-            }
+            client.newChatUpdates.collect { update -> ingestChat(update.chat) }
         }
         scope.launch {
             client.chatPhotoUpdates.collect { update ->
@@ -1039,16 +1061,25 @@ class ChatRepository(
             client.chatLastMessageUpdates.collect { update ->
                 chatStates.update { map ->
                     val state = map[update.chatId] ?: return@update map
-                    val order = update.positions.firstOrNull { it.list is ChatListMain }?.order ?: state.order
-                    val folderOrders = update.positions
+                    val positions = update.positions.orEmpty().filterNotNull()
+                    if (positions.isEmpty()) {
+                        // Пустой список позиций не должен выкидывать чат из списков: убирает его только updateChatPosition.
+                        return@update map + (update.chatId to state.copy(lastMessage = update.lastMessage?.toItem()))
+                    }
+                    val order = positions.firstOrNull { it.list is ChatListMain }?.order ?: state.order
+                    val folderOrders = state.folderOrders + positions
                         .mapNotNull { p -> (p.list as? ChatListFolder)?.let { it.chatFolderId to p.order } }
                         .toMap()
+                    val archiveOrder = positions.firstOrNull { it.list is ChatListArchive }?.order ?: state.archiveOrder
+                    val seen = positions.mapNotNull { pinKey(it.list) }.toSet()
+                    val pinned = (state.pinnedLists - seen) +
+                            positions.filter { it.isPinned }.mapNotNull { pinKey(it.list) }
                     map + (update.chatId to state.copy(
                         lastMessage = update.lastMessage?.toItem(),
                         order = order,
                         folderOrders = folderOrders,
-                        archiveOrder = update.positions.firstOrNull { it.list is ChatListArchive }?.order ?: 0L,
-                        pinnedLists = update.positions.filter { it.isPinned }.mapNotNull { pinKey(it.list) }.toSet(),
+                        archiveOrder = archiveOrder,
+                        pinnedLists = pinned,
                     ))
                 }
                 publish()
@@ -1089,6 +1120,7 @@ class ChatRepository(
         }
         scope.launch {
             client.chatReadInboxUpdates.collect { update ->
+                ghostRead.onServerUnread(update.chatId, update.unreadCount)
                 chatStates.update { map ->
                     val state = map[update.chatId] ?: return@update map
                     map + (update.chatId to state.copy(unreadCount = update.unreadCount))
@@ -1768,9 +1800,14 @@ class ChatRepository(
         }
         val result = client.loadChats(chatList = list, limit = limit)
         if (result is TdlResult.Failure) {
-            if (result.code == 404) return false
+            if (result.code == 404) {
+                runCatching { syncKnownChats(list) }
+                return false
+            }
             throw TelegramException(result.code, result.message)
         }
+        // Часть чатов могла быть загружена раньше, чем появилась подписка на updateNewChat.
+        runCatching { syncKnownChats(list) }
         return true
     }
 
@@ -1864,7 +1901,17 @@ class ChatRepository(
     }
 
     private suspend fun chatHits(ids: List<Long>): List<SearchChatHit> = coroutineScope {
-        ids.distinct().map { id -> async { chatHit(id) } }.awaitAll().filterNotNull()
+        ids.distinct().map { id ->
+            async {
+                try {
+                    chatHit(id)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
     }
 
     /** Быстрая часть поиска: уже известные чаты (searchChats) и контакты (searchContacts). */
@@ -1897,43 +1944,63 @@ class ChatRepository(
         PeopleSearch(chats = chatHits(serverIds.await()), contacts = emptyList(), global = chatHits(publicIds.await()))
     }
 
-    /** Поиск сообщений по всем чатам; для первой страницы передайте пустой [offset]. */
+    /**
+     * Поиск сообщений по всем чатам; для первой страницы передайте пустой [offset].
+     * TDLib может вернуть пустую порцию, хотя результаты есть (непустой nextOffset), поэтому
+     * такие ответы повторяем с новым смещением (до 3 раз), иначе поиск показывает «Ничего не найдено».
+     */
     suspend fun searchMessages(query: String, offset: String = "", limit: Int = 30): MessageSearchPage {
-        val found = client.searchMessages(
-            chatList = ChatListMain(),
-            query = query.trim(),
-            offset = offset,
-            limit = limit,
-            filter = SearchMessagesFilterEmpty(),
-            chatTypeFilter = null,
-            minDate = 0,
-            maxDate = 0,
-        ).getOrThrow()
-        val hits = coroutineScope {
-            found.messages.orEmpty().filterNotNull().map { message ->
-                async {
-                    val item = message.toItem()
-                    val chat = (client.getChat(chatId = message.chatId) as? TdlResult.Success)?.result
-                    val avatar = chat?.photo?.small
-                    avatar?.let { prepareAvatar(it) }
-                    val author = when {
-                        item.isOutgoing -> tr("Вы")
-                        message.chatId < 0 && item.senderUserId != null -> sender(item.senderUserId)?.name.orEmpty()
-                        else -> ""
+        var currentOffset = offset
+        var attempts = 0
+        while (true) {
+            val found = client.searchMessages(
+                chatList = ChatListMain(),
+                query = query.trim(),
+                offset = currentOffset,
+                limit = limit,
+                filter = SearchMessagesFilterEmpty(),
+                chatTypeFilter = null,
+                minDate = 0,
+                maxDate = 0,
+            ).getOrThrow()
+            attempts++
+            val messages = found.messages.orEmpty().filterNotNull()
+            if (messages.isEmpty() && found.nextOffset.isNotEmpty() && attempts < 3) {
+                currentOffset = found.nextOffset
+                continue
+            }
+            val hits = coroutineScope {
+                messages.map { message ->
+                    async {
+                        try {
+                            val item = message.toItem()
+                            val chat = (client.getChat(chatId = message.chatId) as? TdlResult.Success)?.result
+                            val avatar = chat?.photo?.small
+                            avatar?.let { prepareAvatar(it) }
+                            val author = when {
+                                item.isOutgoing -> tr("Вы")
+                                message.chatId < 0 && item.senderUserId != null -> sender(item.senderUserId)?.name.orEmpty()
+                                else -> ""
+                            }
+                            SearchMessageHit(
+                                chatId = message.chatId,
+                                messageId = message.id,
+                                chatTitle = chat?.title.orEmpty(),
+                                avatarFileId = avatar?.id,
+                                author = author,
+                                text = item.summary.ifEmpty { tr("Сообщение") },
+                                date = message.date,
+                            )
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
                     }
-                    SearchMessageHit(
-                        chatId = message.chatId,
-                        messageId = message.id,
-                        chatTitle = chat?.title.orEmpty(),
-                        avatarFileId = avatar?.id,
-                        author = author,
-                        text = item.summary.ifEmpty { tr("Сообщение") },
-                        date = message.date,
-                    )
-                }
-            }.awaitAll()
+                }.awaitAll().filterNotNull()
+            }
+            return MessageSearchPage(hits = hits, nextOffset = found.nextOffset, total = found.totalCount)
         }
-        return MessageSearchPage(hits = hits, nextOffset = found.nextOffset, total = found.totalCount)
     }
 
     /**
@@ -2386,7 +2453,12 @@ class ChatRepository(
      */
     suspend fun markRead(chatId: Long, messageIds: List<Long>, force: Boolean = false) {
         if (messageIds.isEmpty()) return
-        if (settings.ghost.value.enabled && !force) return
+        if (settings.ghost.value.enabled && !force) {
+            // Призрак: серверу не сообщаем, но у себя в клиенте помечаем прочитанным.
+            val unread = chatStates.value[chatId]?.unreadCount ?: 0
+            if (unread > 0) ghostRead.mark(chatId, messageIds.max(), unread)
+            return
+        }
         client.viewMessages(
             chatId = chatId,
             messageIds = messageIds.toLongArray(),
@@ -2833,6 +2905,41 @@ class ChatRepository(
     /** Последние сообщения чата для вкладок профиля (медиа, файлы, ссылки); фильтрация — на стороне UI. */
     suspend fun sharedMessages(chatId: Long, limit: Int = 200): List<MessageItem> =
         fetchHistory(chatId, fromMessageId = 0L, limit = limit).sortedByDescending { it.id }
+
+    /** Все файлы чата/канала для вкладки «Файлы»: серверный поиск по фильтру, а не просмотр последних сообщений. */
+    suspend fun sharedFiles(chatId: Long, limit: Int = 300): List<MessageItem> =
+        searchShared(chatId, SearchMessagesFilterDocument(), limit)
+
+    /** Все сообщения со ссылками (в т.ч. спрятанными за текстом) для вкладки «Ссылки». */
+    suspend fun sharedLinks(chatId: Long, limit: Int = 300): List<MessageItem> =
+        searchShared(chatId, SearchMessagesFilterUrl(), limit)
+
+    private suspend fun searchShared(
+        chatId: Long,
+        filter: dev.g000sha256.tdl.dto.SearchMessagesFilter,
+        limit: Int,
+    ): List<MessageItem> {
+        val result = LinkedHashMap<Long, MessageItem>()
+        var from = 0L
+        var attempts = 0
+        while (result.size < limit && attempts < 12) {
+            attempts++
+            val found = client.searchChatMessages(
+                chatId = chatId,
+                topicId = null,
+                query = "",
+                senderId = null,
+                fromMessageId = from,
+                offset = 0,
+                limit = 100,
+                filter = filter,
+            ).getOrThrow()
+            found.messages.orEmpty().filterNotNull().forEach { m -> result.putIfAbsent(m.id, m.toItem()) }
+            if (found.nextFromMessageId == 0L) break
+            from = found.nextFromMessageId
+        }
+        return result.values.sortedByDescending { it.id }
+    }
 
     /** Ставит реакцию или, если [remove], снимает свою. */
     suspend fun react(chatId: Long, messageId: Long, emoji: String, remove: Boolean = false) {
@@ -3862,14 +3969,23 @@ class ChatRepository(
         }
     }
 
+    /** Счётчик для UI: серверный минус то, что уже прочитано локально (режим призрака). */
+    private fun shownUnread(state: ChatState, mark: GhostReadStore.Mark?): Int {
+        if (mark == null || state.unreadCount <= 0) return state.unreadCount
+        val lastId = state.lastMessage?.id ?: 0L
+        if (lastId != 0L && lastId <= mark.upTo) return 0
+        return (state.unreadCount - mark.baseline).coerceAtLeast(0)
+    }
+
     private fun publish() {
+        val marks = ghostRead.marks.value
         val all = chatStates.value.values.map { state ->
             ChatItem(
                 id = state.id,
                 title = state.title,
                 lastMessage = state.lastMessage?.summary.orEmpty(),
                 lastMessageDate = state.lastMessage?.date ?: 0,
-                unreadCount = state.unreadCount,
+                unreadCount = shownUnread(state, marks[state.id]),
                 order = state.order,
                 avatarPath = state.avatarPath,
                 folderOrders = state.folderOrders,
@@ -4185,13 +4301,13 @@ class ChatRepository(
         is dev.g000sha256.tdl.dto.MessageGiveawayWinners -> MessageCard(
             MessageCardKind.GIVEAWAY, title = tr("Розыгрыш завершён"),
             subtitle = tr("Победителей: {0}", winnerCount) +
-                if (unclaimedPrizeCount > 0) "\n" + tr("Призов не получено: {0}", unclaimedPrizeCount) else "",
+                    if (unclaimedPrizeCount > 0) "\n" + tr("Призов не получено: {0}", unclaimedPrizeCount) else "",
             icon = "🏆", giveawayMessageId = giveawayMessageId, winnerIds = winnerUserIds.toList(),
         )
         is dev.g000sha256.tdl.dto.MessageGiveawayCompleted -> MessageCard(
             MessageCardKind.GIVEAWAY, title = tr("Розыгрыш завершён"),
             subtitle = tr("Победителей: {0}", winnerCount) +
-                if (unclaimedPrizeCount > 0) "\n" + tr("Призов не получено: {0}", unclaimedPrizeCount) else "",
+                    if (unclaimedPrizeCount > 0) "\n" + tr("Призов не получено: {0}", unclaimedPrizeCount) else "",
             icon = "🏆", giveawayMessageId = giveawayMessageId,
         )
         is dev.g000sha256.tdl.dto.MessageChecklist -> MessageCard(

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.yougram.core.ui.glass.LocalGlass
+import app.yougram.core.ui.glass.SystemBarBlur
 import app.yougram.core.ui.glass.backdropSource
 import app.yougram.core.ui.glass.glass
 import app.yougram.core.ui.glass.rememberBackdropState
@@ -366,20 +367,8 @@ fun AuthScreen(
         }
 
         // Размытие фона под системными барами, как на остальных экранах.
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topInset)
-                .glass(backdrop, glassSettings, RectangleShape),
-        )
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(bottomInset)
-                .glass(backdrop, glassSettings, RectangleShape),
-        )
+        SystemBarBlur(backdrop, glassSettings, atTop = true, inset = topInset, modifier = Modifier.align(Alignment.TopCenter))
+        SystemBarBlur(backdrop, glassSettings, atTop = false, inset = bottomInset, modifier = Modifier.align(Alignment.BottomCenter))
 
         if (onBack != null) {
             // Системная кнопка «назад» тоже отменяет добавление аккаунта.

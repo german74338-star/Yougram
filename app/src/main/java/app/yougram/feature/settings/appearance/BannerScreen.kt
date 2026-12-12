@@ -1,6 +1,14 @@
 package app.yougram.feature.settings.appearance
 
 import app.yougram.core.i18n.tr
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import app.yougram.core.cloud.LocalPhotoBannerRepository
+import app.yougram.core.cloud.LocalPhotoBanners
+import app.yougram.core.ui.component.PhotoBannerImage
+import kotlinx.coroutines.launch
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +21,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -94,14 +103,67 @@ fun BannerScreen(settings: SettingsRepository, contentPadding: PaddingValues) {
     var draft by remember { mutableStateOf(saved ?: YougramBanner()) }
     val badgeStyle by settings.badgeStyle.collectAsState()
     val spatial = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val photoRepo = LocalPhotoBannerRepository.current
+    val ownId = photoRepo?.ownUserId?.collectAsState()?.value ?: 0L
+    val ownPhoto = LocalPhotoBanners.current[ownId]
+    val scope = rememberCoroutineScope()
+    var uploading by remember { mutableStateOf(false) }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null || photoRepo == null) return@rememberLauncherForActivityResult
+        uploading = true
+        scope.launch {
+            if (photoRepo.upload(uri)) {
+                draft = draft.copy(pattern = YougramBanner.PATTERN_PHOTO)
+                settings.setBanner(draft)
+                Toast.makeText(context, tr("Фото-баннер сохранён"), Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, tr("Не удалось загрузить фото"), Toast.LENGTH_SHORT).show()
+            }
+            uploading = false
+        }
+    }
 
     SettingsPageColumn(contentPadding) {
         // Превью баннера — главный объект страницы.
         val previewShape = RoundedCornerShape(28.dp)
         if (customVersion > 0L) {
             CustomBannerImage(customVersion, Modifier.fillMaxWidth().height(160.dp).clip(previewShape))
+        } else if (draft.isPhoto && ownPhoto != null) {
+            // Фото-баннер показывается в профиле на весь верх экрана (портрет 4:5) — превью повыше, с таким же затуханием.
+            val fadeTo = MaterialTheme.colorScheme.surface
+            Box(Modifier.fillMaxWidth().height(260.dp).clip(previewShape)) {
+                PhotoBannerImage(ownPhoto, Modifier.fillMaxSize())
+                Box(
+                    Modifier.fillMaxSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0.45f to androidx.compose.ui.graphics.Color.Transparent,
+                            1f to fadeTo,
+                        ),
+                    ),
+                )
+            }
         } else {
             ProfileBanner(draft, Modifier.fillMaxWidth().height(160.dp).clip(previewShape))
+        }
+        if (photoRepo != null && customVersion == 0L) {
+            Button(
+                onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                enabled = !uploading,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (uploading) "Загрузка…" else if (draft.isPhoto) "Заменить фото" else "Своё фото") }
+            if (draft.isPhoto) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            photoRepo.remove()
+                            draft = draft.copy(pattern = 0)
+                            settings.setBanner(draft)
+                        }
+                    },
+                    enabled = !uploading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Убрать фото") }
+            }
         }
         if (customVersion > 0L) {
             // Выбор своей картинки убран; если она осталась от прежней версии — её можно только снять.

@@ -35,8 +35,14 @@ data class GlassSettings(
     val opacity: Float = DEFAULT_OPACITY,
     /** Алгоритм размытия. */
     val blurType: BlurType = BlurType.DEFAULT,
+    /** Жидкое стекло вместо размытия (Android 13+). */
+    val liquid: Boolean = false,
+    /** Размытие фона внутри жидкого стекла, dp. 0 — чистое преломление без размытия. */
+    val liquidBlur: Float = DEFAULT_LIQUID_BLUR,
 ) {
     companion object {
+        const val DEFAULT_LIQUID_BLUR = 3f
+        const val MAX_LIQUID_BLUR = 30f
         const val DEFAULT_BLUR = 24f
         const val DEFAULT_OPACITY = 0.45f
         const val MAX_BLUR = 60f
@@ -179,6 +185,8 @@ data class ChatPrefs(
     val otherBubbleColor: Long = 0L,
     /** Масштаб всего интерфейса, %: 100 — как есть. */
     val uiScale: Int = 100,
+    /** Реакция по двойному тапу на сообщение; пусто — выключено. */
+    val doubleTapReaction: String = "❤️",
 )
 
 enum class MapPreview(val label: String) {
@@ -312,6 +320,8 @@ class SettingsRepository(private val context: Context) {
             blurRadius = prefs.getFloat(KEY_BLUR, GlassSettings.DEFAULT_BLUR),
             opacity = prefs.getFloat(KEY_OPACITY, GlassSettings.DEFAULT_OPACITY),
             blurType = BlurType.fromKey(prefs.getString(KEY_BLUR_TYPE, null)),
+            liquid = prefs.getBoolean(KEY_GLASS_LIQUID, false),
+            liquidBlur = prefs.getFloat(KEY_GLASS_LIQUID_BLUR, GlassSettings.DEFAULT_LIQUID_BLUR),
         )
     )
     val glass: StateFlow<GlassSettings> = _glass.asStateFlow()
@@ -324,6 +334,17 @@ class SettingsRepository(private val context: Context) {
     fun setBlurType(type: BlurType) {
         _glass.update { it.copy(blurType = type) }
         prefs.edit().putString(KEY_BLUR_TYPE, type.key).apply()
+    }
+
+    fun setLiquid(value: Boolean) {
+        _glass.update { it.copy(liquid = value) }
+        prefs.edit().putBoolean(KEY_GLASS_LIQUID, value).apply()
+    }
+
+    fun setLiquidBlur(value: Float) {
+        val v = value.coerceIn(0f, GlassSettings.MAX_LIQUID_BLUR)
+        _glass.update { it.copy(liquidBlur = v) }
+        prefs.edit().putFloat(KEY_GLASS_LIQUID_BLUR, v).apply()
     }
 
     fun setOpacity(value: Float) {
@@ -498,6 +519,8 @@ class SettingsRepository(private val context: Context) {
         setBlur(GlassSettings.DEFAULT_BLUR)
         setOpacity(GlassSettings.DEFAULT_OPACITY)
         setBlurType(BlurType.DEFAULT)
+        setLiquid(false)
+        setLiquidBlur(GlassSettings.DEFAULT_LIQUID_BLUR)
     }
 
     // Уведомления.
@@ -606,6 +629,7 @@ class SettingsRepository(private val context: Context) {
             ownBubbleColor = prefs.getLong("c_bubble_own_color", 0L),
             otherBubbleColor = prefs.getLong("c_bubble_other_color", 0L),
             uiScale = prefs.getInt("c_ui_scale", 100).coerceIn(70, 130),
+            doubleTapReaction = prefs.getString("c_double_tap_reaction", "❤️") ?: "❤️",
         )
     )
     val chatPrefs: StateFlow<ChatPrefs> = _chatPrefs.asStateFlow()
@@ -649,6 +673,7 @@ class SettingsRepository(private val context: Context) {
             .putLong("c_bubble_own_color", c.ownBubbleColor)
             .putLong("c_bubble_other_color", c.otherBubbleColor)
             .putInt("c_ui_scale", c.uiScale)
+            .putString("c_double_tap_reaction", c.doubleTapReaction)
             .apply()
     }
 
@@ -1054,6 +1079,8 @@ class SettingsRepository(private val context: Context) {
         const val KEY_BLUR = "glass_blur"
         const val KEY_OPACITY = "glass_opacity"
         const val KEY_BLUR_TYPE = "glass_blur_type"
+        const val KEY_GLASS_LIQUID = "glass_liquid"
+        const val KEY_GLASS_LIQUID_BLUR = "glass_liquid_blur"
         const val KEY_HOME_LAYOUT = "home_layout"
         const val KEY_NAV_ORDER = "nav_order"
         const val KEY_NAV_STYLE = "nav_style"

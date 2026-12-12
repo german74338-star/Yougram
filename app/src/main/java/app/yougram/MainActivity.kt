@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
             val goldUsers by container.chatRepository.goldUsers.collectAsState()
             val creatorUsers by container.chatRepository.creatorUsers.collectAsState()
             val yougramBanners by container.chatRepository.banners.collectAsState()
+            val photoBanners by container.photoBanners.photos.collectAsState()
             val badgeStyles by container.chatRepository.badgeStyles.collectAsState()
             val ownUserId by container.chatRepository.ownUserId.collectAsState()
             val customBannerVersion by container.settings.customBanner.collectAsState()
@@ -187,6 +188,9 @@ class MainActivity : ComponentActivity() {
                     LocalGoldUsers provides goldUsers,
                     LocalCreatorUsers provides creatorUsers,
                     LocalYougramBanners provides yougramBanners,
+                    app.yougram.core.cloud.LocalPhotoBanners provides photoBanners,
+                    app.yougram.core.cloud.LocalPhotoBannerRepository provides container.photoBanners,
+                    app.yougram.core.cloud.LocalYougramCloud provides container.cloud,
                     LocalBadgeStyles provides badgeStyles,
                     LocalOwnCustomBanner provides
                             if (ownUserId != 0L && customBannerVersion > 0L) OwnCustomBanner(ownUserId, customBannerVersion) else null,

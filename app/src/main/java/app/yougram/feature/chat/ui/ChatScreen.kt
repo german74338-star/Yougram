@@ -95,8 +95,16 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Menu
+import app.yougram.feature.miniapp.ui.LocalOpenMiniApp
+import app.yougram.feature.miniapp.ui.MiniAppRequest
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
@@ -117,7 +125,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
-import androidx.compose.material3.TextField
+import app.yougram.core.ui.component.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -269,6 +277,13 @@ fun ChatScreen(
     val pendingJump by viewModel.pendingJump.collectAsState()
     val typingWatch by viewModel.typingWatch.collectAsState()
 
+    var searchActive by remember { mutableStateOf(false) }
+    val searchState by viewModel.search.collectAsState()
+    BackHandler(enabled = searchActive) {
+        searchActive = false
+        viewModel.clearSearch()
+    }
+
     val listState = rememberLazyListState()
     val entryCache = remember { HashMap<Long, ChatEntry>() }
     val entries = remember(state.messages) {
@@ -337,6 +352,9 @@ fun ChatScreen(
     val locationContext = LocalContext.current
     LaunchedEffect(Unit) { viewModel.ensureLiveLocation(locationContext) }
     var overflowOpen by remember { mutableStateOf(false) }
+    var deleteChatConfirm by remember { mutableStateOf(false) }
+    var blockConfirm by remember { mutableStateOf(false) }
+    val openMiniAppFromBar = LocalOpenMiniApp.current
     var viewer by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
     var pendingMedia by remember { mutableStateOf<PendingMedia?>(null) }
     var stickerSet by remember { mutableLongStateOf(0L) }
@@ -496,9 +514,11 @@ fun ChatScreen(
         }.collect { nearTop -> if (nearTop && entries.isNotEmpty()) viewModel.loadOlder() }
     }
 
-    // Новое входящее: докручиваем вниз, только если пользователь уже внизу.
+    // Новое сообщение: липнем к низу, только если пользователь уже внизу. Без анимированной прокрутки:
+    // при ней новый пузырь играл пружину появления (lazyItemAppear) поверх сдвига — отсюда «прыжки» вверх-вниз.
+    // Плавность даёт animateItem (старые пузыри мягко съезжают, новый проявляется).
     LaunchedEffect(entries.firstOrNull()?.key) {
-        if (atBottom || entries.firstOrNull()?.message?.isOutgoing == true) listState.animateScrollToItem(0)
+        if (atBottom || entries.firstOrNull()?.message?.isOutgoing == true) listState.scrollToItem(0)
     }
 
     // Файлы: можно выбрать сразу несколько — уходят вместе (альбомами документов по 10).
@@ -579,6 +599,7 @@ fun ChatScreen(
     }
 
     val backdrop = rememberBackdropState()
+    val wallBackdrop = rememberPillBackdrop()
     val glass = LocalGlass.current
     val density = LocalDensity.current
 
@@ -623,7 +644,9 @@ fun ChatScreen(
         // Источник размытия: фон, обои и список. Панели внутрь класть нельзя — они лежат сверху отдельными слоями.
         // Фон должен быть внутри источника (после backdropSource): иначе размытая копия прозрачная и под панелями виден чёткий список.
         Box(Modifier.fillMaxSize().backdropSource(backdrop).background(MaterialTheme.colorScheme.surface)) {
-            ChatWallpaper(version = prefs.wallpaper, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().pillSource(wallBackdrop)) {
+                ChatWallpaper(version = prefs.wallpaper, modifier = Modifier.fillMaxSize())
+            }
 
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -647,7 +670,7 @@ fun ChatScreen(
                             }
                         }
 
-                    else -> androidx.compose.runtime.CompositionLocalProvider(LocalMessageEffects provides effectUi) { MessageList(
+                    else -> androidx.compose.runtime.CompositionLocalProvider(LocalMessageEffects provides effectUi, LocalPillBackdrop provides wallBackdrop) { MessageList(
                         topPad = with(density) { topBarPx.toDp() },
                         bottomPad = with(density) { (bottomBarPx - panelPx).coerceAtLeast(0).toDp() },
                         bottomShift = { panelPx.toFloat() },
@@ -667,10 +690,49 @@ fun ChatScreen(
                         onReact = { id, emoji -> if (emoji == app.yougram.feature.chat.data.PAID_REACTION) paidFor = id else viewModel.react(id, emoji); haptics(Haptics.Kind.Click) },
                         onReplyTap = { viewModel.jumpTo(it) },
                         onSwipeReply = { mode = ComposerMode.Reply(it); haptics(Haptics.Kind.Tick) },
+                        onDoubleTapReact = {
+                            if (prefs.doubleTapReaction.isNotEmpty()) {
+                                viewModel.quickReact(it.id, prefs.doubleTapReaction)
+                                haptics(Haptics.Kind.Click)
+                            }
+                        },
                     ) }
                 }
             }
 
+        }
+
+        if (deleteChatConfirm) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { deleteChatConfirm = false },
+                title = { Text("Удалить чат?") },
+                text = { Text("Переписка будет удалена у вас.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        deleteChatConfirm = false
+                        viewModel.deleteChat(onBack)
+                    }) { Text("Удалить") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { deleteChatConfirm = false }) { Text("Отмена") }
+                },
+            )
+        }
+        if (blockConfirm) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { blockConfirm = false },
+                title = { Text("Заблокировать?") },
+                text = { Text("Собеседник не сможет писать вам. Чат будет удалён из списка.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        blockConfirm = false
+                        viewModel.blockAndDelete(onBack)
+                    }) { Text("Заблокировать") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { blockConfirm = false }) { Text("Отмена") }
+                },
+            )
         }
 
         val chatBarTint = app.yougram.core.ui.glass.barTint()
@@ -681,28 +743,44 @@ fun ChatScreen(
                 .glassTopBar(backdrop, glass, tint = chatBarTint)
                 .onSizeChanged { topBarPx = it.height },
         ) {
-            ChatTopBar(
-                title = titleOverride ?: state.title,
-                subtitle = subtitleOverride ?: state.typing ?: state.subtitle,
-                typing = subtitleOverride == null && state.typing != null,
-                online = state.isOnline,
-                avatarFileId = state.avatarFileId,
-                fileState = { viewModel.fileState(it) },
-                showBack = showBack,
-                onBack = onBack,
-                onTitleClick = if (threadMode) ({}) else onOpenChatProfile,
-                canCall = isDirect,
-                onCall = { video -> onCall(viewModel.chatId, video) },
-                overflowOpen = overflowOpen,
-                onOverflow = { overflowOpen = it },
-                onSearch = { /* поиск живёт в ChatViewModel.search(); панель поиска подключается отдельно */ },
-                onScheduled = if (state.isSecret) null else ({
-                    viewModel.refreshScheduled()
-                    scheduledSheetOpen = true
-                }),
-                onVoiceChat = if (state.isGroup || state.isChannel) ({ voiceChatOpen = true }) else null,
-                chatId = viewModel.chatId,
-            )
+            if (searchActive) {
+                ChatSearchTopBar(
+                    query = searchState.query,
+                    searchState = searchState,
+                    onQueryChange = { viewModel.search(it) },
+                    onClose = {
+                        searchActive = false
+                        viewModel.clearSearch()
+                    },
+                    onOlder = { viewModel.searchOlder() },
+                    onNewer = { viewModel.searchNewer() },
+                )
+            } else {
+                ChatTopBar(
+                    title = titleOverride ?: state.title,
+                    subtitle = subtitleOverride ?: state.typing ?: state.subtitle,
+                    typing = subtitleOverride == null && state.typing != null,
+                    online = state.isOnline,
+                    avatarFileId = state.avatarFileId,
+                    fileState = { viewModel.fileState(it) },
+                    showBack = showBack,
+                    onBack = onBack,
+                    onTitleClick = if (threadMode) ({}) else onOpenChatProfile,
+                    canCall = isDirect,
+                    onCall = { video -> onCall(viewModel.chatId, video) },
+                    overflowOpen = overflowOpen,
+                    onOverflow = { overflowOpen = it },
+                    onSearch = { searchActive = true },
+                    onScheduled = if (state.isSecret) null else ({
+                        viewModel.refreshScheduled()
+                        scheduledSheetOpen = true
+                    }),
+                    onVoiceChat = if (state.isGroup || state.isChannel) ({ voiceChatOpen = true }) else null,
+                    onDeleteChat = if (isDirect) ({ deleteChatConfirm = true }) else null,
+                    onBlock = if (isDirect) ({ blockConfirm = true }) else null,
+                    chatId = viewModel.chatId,
+                )
+            }
             // API 2.4: кнопки плагинов под шапкой чата (register_ui slot=chat_top_bar)
             app.yougram.plugin.PluginSlot(
                 app.yougram.plugin.PluginUi.CHAT_TOP_BAR,
@@ -820,6 +898,27 @@ fun ChatScreen(
                             mode = ComposerMode.Idle
                         },
                         onSendOptions = { if (!state.isSecret) { if (isDirect) sendOptionsOpen = true else scheduleOpen = true } },
+                        botMenu = state.botMenu,
+                        onBotMenu = {
+                            state.botMenu?.let { m ->
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                                openMiniAppFromBar(
+                                    MiniAppRequest(
+                                        chatId = viewModel.chatId,
+                                        botUserId = m.botUserId,
+                                        botName = m.botName,
+                                        url = m.url,
+                                    ),
+                                )
+                            }
+                        },
+                        botCommands = state.botCommands,
+                        onPickCommand = { cmd ->
+                            // Команда с «@бот» из групп отправляется как есть; в личке сразу уходит боту.
+                            draft = ""
+                            viewModel.send("/$cmd")
+                        },
                     )
 
                     Column(Modifier.onSizeChanged { panelPx = it.height }) {
@@ -1343,6 +1442,8 @@ private fun ChatTopBar(
     onSearch: () -> Unit,
     onScheduled: (() -> Unit)? = null,
     onVoiceChat: (() -> Unit)? = null,
+    onDeleteChat: (() -> Unit)? = null,
+    onBlock: (() -> Unit)? = null,
     chatId: Long = 0L,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1421,6 +1522,20 @@ private fun ChatTopBar(
                         text = { Text("Профиль") },
                         onClick = { onOverflow(false); onTitleClick() },
                     )
+                    if (onDeleteChat != null) {
+                        DropdownMenuItem(
+                            text = { Text("Удалить чат") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                            onClick = { onOverflow(false); onDeleteChat() },
+                        )
+                    }
+                    if (onBlock != null) {
+                        DropdownMenuItem(
+                            text = { Text("Заблокировать") },
+                            leadingIcon = { Icon(Icons.Filled.Block, null) },
+                            onClick = { onOverflow(false); onBlock() },
+                        )
+                    }
                     // API 2.4: пункты плагинов (register_action where="chat_menu")
                     chatMenuActions.forEach { action ->
                         DropdownMenuItem(
@@ -1484,6 +1599,7 @@ private fun MessageList(
     onReact: (Long, String) -> Unit,
     onReplyTap: (Long) -> Unit,
     onSwipeReply: (MessageItem) -> Unit,
+    onDoubleTapReact: (MessageItem) -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
     val lowTier = rememberDeviceTier() == DeviceTier.Low
@@ -1569,7 +1685,6 @@ private fun MessageList(
                         edited = state.edits.containsKey(m.id),
                         read = (state.readAt[m.id] ?: 0) > 0,
                         deleted = m.id in state.deletedIds,
-                        vanishing = m.id in state.vanishingIds,
                         textSize = textSize,
                         radius = bubbleRadius,
                         replyPreview = m.reply?.let { replies[it.messageId] },
@@ -1580,7 +1695,7 @@ private fun MessageList(
                         onLongPress = { a -> onLongPress(entry, a) },
                         onReact = { emoji -> onReact(m.id, emoji) },
                         onReplyTap = { m.reply?.messageId?.let(onReplyTap) },
-                        onDoubleTap = { onSwipeReply(m) },
+                        onDoubleTap = { onDoubleTapReact(m) },
                         onSwipeReply = { onSwipeReply(m) },
                     )
                 }
@@ -1601,7 +1716,6 @@ private fun MessageRow(
     edited: Boolean,
     read: Boolean,
     deleted: Boolean,
-    vanishing: Boolean,
     textSize: Int,
     radius: Int,
     replyPreview: app.yougram.feature.chat.data.ReplyPreview?,
@@ -1615,6 +1729,7 @@ private fun MessageRow(
     onDoubleTap: () -> Unit,
     onSwipeReply: () -> Unit,
 ) {
+    val state by viewModel.state.collectAsState()
     val m = entry.message
     val scheme = MaterialTheme.colorScheme
     val mine = m.isOutgoing
@@ -1672,12 +1787,6 @@ private fun MessageRow(
         ).let { if (m.hasComments) RoundedCornerShape(topEnd = big, topStart = if (tailTop) small else big, bottomEnd = small, bottomStart = small) else it }
     }
 
-    // Растворение при удалении: пузырь чуть уменьшается к стороне автора, гаснет и уезжает за край.
-    val vanish by animateFloatAsState(
-        targetValue = if (vanishing) 1f else 0f,
-        animationSpec = tween(ChatViewModel.VANISH_MS, easing = FastOutSlowInEasing),
-        label = "vanish",
-    )
     // Снимок сообщения для меню: при долгом тапе оно рисуется чётко поверх размытого фона.
     val captureLayer = rememberGraphicsLayer()
     val coordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -1704,16 +1813,6 @@ private fun MessageRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                if (vanish > 0f) {
-                    alpha = 1f - vanish
-                    val k = 1f - 0.12f * vanish
-                    scaleX = k
-                    scaleY = k
-                    transformOrigin = TransformOrigin(if (mine) 1f else 0f, 0.5f)
-                    translationX = (if (mine) 1f else -1f) * 24.dp.toPx() * vanish
-                }
-            }
             .padding(top = if (tailTop) 0.dp else 6.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom,
@@ -1727,7 +1826,7 @@ private fun MessageRow(
                 modifier = Modifier.clip(CircleShape).combinedClickable(onClick = { onOpenProfile(sender.key) }),
             )
             Spacer(Modifier.size(6.dp))
-        } else if (!mine && viewModel.state.value.isGroup) {
+        } else if (!mine && state.isGroup) {
             Spacer(Modifier.size(38.dp))
         }
 
@@ -1833,8 +1932,11 @@ private fun MessageRow(
                             m.media?.let { media ->
                                 val rounded = media.kind == MediaKind.PHOTO || media.kind == MediaKind.VIDEO ||
                                         media.kind == MediaKind.ANIMATION
+                                val pillBackdrop = rememberPillBackdrop()
                                 Box(Modifier.padding(horizontal = 2.dp).let { if (rounded) it.clip(RoundedCornerShape(18.dp)) else it }) {
-                                    MessageMedia(media, viewModel, onOpenPhoto = { onOpenMedia(listOf(it), 0) })
+                                    Box(if (bare) Modifier.pillSource(pillBackdrop) else Modifier) {
+                                        MessageMedia(media, viewModel, onOpenPhoto = { onOpenMedia(listOf(it), 0) })
+                                    }
                                     if (bare) {
                                         StickerTimePill(
                                             time = timeOf(m.date),
@@ -1842,6 +1944,7 @@ private fun MessageRow(
                                             showTicks = mine,
                                             read = read,
                                             modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                                            backdrop = pillBackdrop,
                                         )
                                         if (m.effectId != 0L) {
                                             EffectBadge(m.effectId, Modifier.align(Alignment.BottomStart).padding(6.dp), onDark = true)
@@ -2052,13 +2155,20 @@ private fun ReactionsRow(m: MessageItem, onReact: (String) -> Unit, contentColor
 
 @Composable
 private fun DateChip(date: Int) {
+    // Плашка полностью прозрачная, под ней — обои с размытием 12 px. Без размытия (слабое устройство) — прежняя заливка.
+    val lowTier = rememberDeviceTier() == DeviceTier.Low
+    val wall = LocalPillBackdrop.current.takeIf { !lowTier }
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)) {
+        Surface(
+            shape = CircleShape,
+            color = if (wall != null) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+            modifier = if (wall != null) Modifier.pillBlur(wall) else Modifier,
+        ) {
             Text(
                 dayLabel(date),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = if (wall != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
     }
@@ -2115,10 +2225,19 @@ private fun Composer(
     onAttach: () -> Unit,
     onSend: () -> Unit,
     onSendOptions: () -> Unit = {},
+    botMenu: app.yougram.feature.chat.data.BotMenu? = null,
+    onBotMenu: () -> Unit = {},
+    botCommands: List<Pair<String, String>> = emptyList(),
+    onPickCommand: (String) -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val scheme = MaterialTheme.colorScheme
     val hasText = draft.isNotBlank()
+    val commandQuery = if (draft.startsWith("/") && !draft.contains(' ') && !draft.contains('\n')) draft.drop(1) else null
+    val commandMatches = remember(commandQuery, botCommands) {
+        if (commandQuery == null) emptyList()
+        else botCommands.filter { it.first.startsWith(commandQuery, ignoreCase = true) }
+    }
     var videoMode by remember { mutableStateOf(false) }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
@@ -2183,10 +2302,71 @@ private fun Composer(
                 }
             }
 
+            // Подсказки команд бота по «/».
+            AnimatedVisibility(
+                visible = commandMatches.isNotEmpty(),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 8.dp),
+                ) {
+                    LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                        items(commandMatches, key = { it.first }) { (cmd, desc) ->
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .combinedClickable(onClick = { onPickCommand(cmd) })
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Text("/$cmd", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                if (desc.isNotBlank()) {
+                                    Text(
+                                        desc,
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 26.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                // Кнопка меню бота: мини-приложение, а если его нет — список команд через «/».
+                if (botMenu != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.5f),
+                        contentColor = Color.White,
+                        modifier = Modifier.height(ComposerHeight).clip(CircleShape).combinedClickable(onClick = onBotMenu),
+                    ) {
+                        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Menu, null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(botMenu.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    Spacer(Modifier.size(8.dp))
+                } else if (botCommands.isNotEmpty()) {
+                    FilledIconButton(
+                        onClick = { onDraft("/") },
+                        modifier = Modifier.size(ComposerHeight),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.Black.copy(alpha = 0.5f),
+                            contentColor = Color.White,
+                        ),
+                    ) { Icon(Icons.Filled.Menu, tr("Команды")) }
+                    Spacer(Modifier.size(8.dp))
+                }
                 FilledIconButton(
                     onClick = onAttach,
                     modifier = Modifier.size(ComposerHeight),
@@ -2638,3 +2818,81 @@ private suspend fun readPickedContact(context: android.content.Context, uri: Uri
             PickedContact(phone, parts.getOrNull(0).orEmpty().ifEmpty { phone }, parts.getOrNull(1).orEmpty())
         }.getOrNull()
     }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatSearchTopBar(
+    query: String,
+    searchState: ChatSearchState,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    onOlder: () -> Unit,
+    onNewer: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Закрыть поиск"))
+            }
+        },
+        title = {
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            TextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(tr("Поиск в чате...")) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = tr("Очистить"))
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = CircleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                    unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+            )
+        },
+        actions = {
+            if (searchState.loading) {
+                LoadingIndicator(Modifier.size(20.dp).padding(end = 8.dp))
+            } else if (searchState.query.isNotEmpty()) {
+                val countText = if (searchState.notFound) tr("0 результатов")
+                else if (searchState.total > 0 && searchState.index >= 0) "${searchState.index + 1} / ${searchState.total}"
+                else ""
+                if (countText.isNotEmpty()) {
+                    Text(
+                        text = countText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onOlder,
+                    enabled = searchState.ids.isNotEmpty() && searchState.index + 1 < searchState.total,
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = tr("Предыдущее"))
+                }
+                IconButton(
+                    onClick = onNewer,
+                    enabled = searchState.ids.isNotEmpty() && searchState.index > 0,
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = tr("Следующее"))
+                }
+            }
+        },
+    )
+}

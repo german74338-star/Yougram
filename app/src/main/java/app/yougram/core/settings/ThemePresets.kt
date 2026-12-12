@@ -33,6 +33,8 @@ object ThemeSnapshot {
                 put("blur", g.blurRadius.toDouble())
                 put("opacity", g.opacity.toDouble())
                 put("blurType", g.blurType.key)
+                put("liquid", g.liquid)
+                put("liquidBlur", g.liquidBlur.toDouble())
             })
             put("plates", JSONObject().apply {
                 PlateArea.entries.forEach { put(it.key, plates.plates.value.of(it).toDouble()) }
@@ -79,6 +81,8 @@ object ThemeSnapshot {
             if (g.has("blur")) settings.setBlur(g.optDouble("blur").toFloat().coerceIn(0f, GlassSettings.MAX_BLUR))
             if (g.has("opacity")) settings.setOpacity(g.optDouble("opacity").toFloat().coerceIn(0f, 1f))
             if (g.has("blurType")) settings.setBlurType(BlurType.fromKey(g.optString("blurType")))
+            if (g.has("liquid")) settings.setLiquid(g.optBoolean("liquid"))
+            if (g.has("liquidBlur")) settings.setLiquidBlur(g.optDouble("liquidBlur").toFloat())
         }
         json.optJSONObject("plates")?.let { p ->
             PlateArea.entries.forEach { if (p.has(it.key)) plates.set(it, p.optDouble(it.key).toFloat()) }

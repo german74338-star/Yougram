@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.yougram.feature.settings.appearance
 
@@ -21,7 +21,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
@@ -97,15 +110,19 @@ fun CustomIconSection() {
                     contentDescription = null,
                     modifier = Modifier
                         .size(96.dp)
-                        .clip(RoundedCornerShape(28.dp))
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
                         .graphicsLayer { scaleX = 1.5f; scaleY = 1.5f },
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(onClick = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) { Text(if (style.usePhoto) "Другое фото" else "Выбрать фото") }
+                    FilledTonalButton(
+                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(if (style.usePhoto) "Другое фото" else "Выбрать фото") }
                     if (style.usePhoto) {
-                        TextButton(onClick = { update(style.copy(usePhoto = false)) }) { Text("Убрать фото") }
+                        TextButton(
+                            onClick = { update(style.copy(usePhoto = false)) },
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text("Убрать фото") }
                     }
                 }
                 if (!style.usePhoto) {
@@ -113,7 +130,10 @@ fun CustomIconSection() {
                     ColorRow("Фигура", style.shape) { update(style.copy(shape = it)) }
                     ColorRow("Значок", style.glyph) { update(style.copy(glyph = it)) }
                 }
-                Button(onClick = {
+                Button(
+                    modifier = Modifier.heightIn(min = ButtonDefaults.MediumContainerHeight),
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = {
                     val ok = runCatching { CustomAppIcon.requestPin(context, style) }.getOrDefault(false)
                     Toast.makeText(
                         context,
@@ -140,14 +160,33 @@ private fun ColorRow(label: String, selected: Int, onPick: (Int) -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Palette.forEach { argb ->
                 val on = argb == selected
+                val source = remember { MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    if (pressed) 0.86f else if (on) 1.1f else 1f,
+                    MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "swatch",
+                )
+                val shape: Shape = if (on) MaterialShapes.Cookie6Sided.toShape() else CircleShape
                 Box(
                     Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
+                        .size(40.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .clip(shape)
                         .background(Color(argb))
-                        .border(if (on) 3.dp else 1.dp, if (on) scheme.primary else scheme.outlineVariant, CircleShape)
-                        .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(argb) }),
-                )
+                        .border(if (on) 3.dp else 1.dp, if (on) scheme.primary else scheme.outlineVariant, shape)
+                        .selectable(selected = on, role = Role.RadioButton, interactionSource = source, indication = null, onClick = { onPick(argb) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (on) {
+                        val c = Color(argb)
+                        Icon(
+                            Icons.Filled.Check, contentDescription = null,
+                            tint = if (c.luminance() > 0.5f) Color.Black else Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }

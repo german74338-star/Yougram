@@ -1,6 +1,8 @@
 package app.yougram.feature.assistant.data
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -39,11 +41,105 @@ class AiModelManager(context: Context) {
     private val _state = MutableStateFlow<AiModelState>(AiModelState.Missing)
     val state: StateFlow<AiModelState> = _state.asStateFlow()
 
+    private val _custom = MutableStateFlow(loadCustom())
+    /** Настройки своей модели (имя, шаблон, контекст, промпт). */
+    val custom: StateFlow<CustomModelConfig> = _custom.asStateFlow()
+
     init { _state.value = initialState(_selected.value) }
+
+    private fun loadCustom() = CustomModelConfig(
+        name = prefs.getString("custom_name", "") ?: "",
+        template = AiChatTemplate.fromId(prefs.getString("custom_template", "gemma") ?: "gemma"),
+        maxTokens = prefs.getInt("custom_tokens", 4096).coerceIn(CustomModelConfig.MIN_TOKENS, CustomModelConfig.MAX_TOKENS),
+        systemPrompt = prefs.getString("custom_prompt", "") ?: "",
+    )
+
+    private fun customFile() = File(dir, "custom.task")
+
+    /** Название для интерфейса: у своей модели — имя файла. */
+    fun titleOf(m: AiModel): String =
+        if (m == AiModel.CUSTOM) _custom.value.name.ifBlank { m.title } else m.title
+
+    fun templateOf(m: AiModel): AiChatTemplate = if (m == AiModel.CUSTOM) _custom.value.template else m.template
+    fun maxTokensOf(m: AiModel): Int = if (m == AiModel.CUSTOM) _custom.value.maxTokens else m.maxTokens
+    fun promptOverrideOf(m: AiModel): String = if (m == AiModel.CUSTOM) _custom.value.systemPrompt else ""
+
+    fun saveCustom(cfg: CustomModelConfig) {
+        val fixed = cfg.copy(maxTokens = cfg.maxTokens.coerceIn(CustomModelConfig.MIN_TOKENS, CustomModelConfig.MAX_TOKENS))
+        prefs.edit()
+            .putString("custom_name", fixed.name)
+            .putString("custom_template", fixed.template.id)
+            .putInt("custom_tokens", fixed.maxTokens)
+            .putString("custom_prompt", fixed.systemPrompt)
+            .apply()
+        _custom.value = fixed
+    }
+
+    /**
+     * Копирует выбранный пользователем файл .task во внутреннее хранилище (прогресс — через [state]).
+     * Шаблон и контекст подбираются по имени файла, потом их можно поправить в настройках.
+     */
+    suspend fun importCustom(uri: Uri) = withContext(Dispatchers.IO) {
+        val m = AiModel.CUSTOM
+        val resolver = appContext.contentResolver
+        var fileName = "model.task"
+        var total = 0L
+        runCatching {
+            resolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { fileName = c.getString(it) ?: fileName }
+                    c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }?.let { total = c.getLong(it) }
+                }
+            }
+        }
+        if (!fileName.endsWith(".task", ignoreCase = true)) {
+            publish(m, AiModelState.Error("Нужен файл модели с расширением .task (MediaPipe LLM)"))
+            return@withContext
+        }
+        val part = File(dir, "custom.task.part")
+        try {
+            publish(m, AiModelState.Downloading(0, total))
+            val input = resolver.openInputStream(uri) ?: throw IOException("Не удалось открыть файл")
+            input.use { src ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var done = 0L
+                    var lastEmit = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 200) {
+                            lastEmit = now
+                            publish(m, AiModelState.Downloading(done, total))
+                        }
+                    }
+                }
+            }
+            if (part.length() <= 0) throw IOException("Файл пустой")
+            customFile().delete()
+            if (!part.renameTo(customFile())) throw IOException("Не удалось сохранить модель")
+            saveCustom(CustomModelConfig.guess(fileName).copy(systemPrompt = _custom.value.systemPrompt))
+            publish(m, AiModelState.Ready(customFile()))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            part.delete()
+            publish(m, initialState(m))
+            throw e
+        } catch (e: Exception) {
+            part.delete()
+            publish(m, AiModelState.Error(
+                if (e is java.io.FileNotFoundException || e.message?.contains("ENOSPC") == true) "Не хватает места для копии модели"
+                else e.message ?: "Ошибка копирования",
+            ))
+        }
+    }
 
     val isConfigured: Boolean get() = _selected.value.configured
 
-    private fun target(m: AiModel) =
+    private fun target(m: AiModel) = if (m == AiModel.CUSTOM) customFile() else
         File(dir, m.url.substringAfterLast('/').substringBefore('?').ifBlank { "${m.id}.task" })
 
     private fun part(m: AiModel) = File(dir, target(m).name + ".part")
@@ -51,7 +147,9 @@ class AiModelManager(context: Context) {
     private fun sizeOk(m: AiModel, len: Long) = len > 0 && (m.expectedSize <= 0 || len == m.expectedSize)
 
     private fun initialState(m: AiModel): AiModelState =
-        if (m.configured && target(m).isFile && sizeOk(m, target(m).length())) AiModelState.Ready(target(m))
+        if (m == AiModel.CUSTOM) {
+            if (customFile().isFile && customFile().length() > 0) AiModelState.Ready(customFile()) else AiModelState.Missing
+        } else if (m.configured && target(m).isFile && sizeOk(m, target(m).length())) AiModelState.Ready(target(m))
         else AiModelState.Missing
 
     fun isDownloaded(m: AiModel): Boolean = initialState(m) is AiModelState.Ready
@@ -70,6 +168,7 @@ class AiModelManager(context: Context) {
 
     suspend fun download() = withContext(Dispatchers.IO) {
         val model = _selected.value
+        if (model == AiModel.CUSTOM) return@withContext // своя модель импортируется из файла, не скачивается
         if (!model.configured) {
             publish(model, AiModelState.Error("Ссылка на модель «${model.title}» не задана в local.properties"))
             return@withContext
@@ -138,6 +237,7 @@ class AiModelManager(context: Context) {
         val m = _selected.value
         target(m).delete()
         part(m).delete()
+        if (m == AiModel.CUSTOM) saveCustom(_custom.value.copy(name = ""))
         _state.value = AiModelState.Missing
     }
 }

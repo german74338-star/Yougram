@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.EmojiEmotions
@@ -79,7 +80,7 @@ private val searchEntries = listOf(
     SearchEntry("Внешний вид и чаты", "Тема, панели, чаты, обои, баннер и значок, папки", AppearanceChatsIcon, SettingsPage.Appearance,
         "внешний вид шрифт шрифты жирность курсив навбар заголовки тема цвет акцент размытие блюр плотность панели стекло плашки иконка значок лаунчер неон классическая голубая зелёная чаты размер текста анимации пузыри обои баннер профиля значок бейдж бейджик метка хеллоуин тыква поиск сверху папки"),
     SearchEntry("Моушен-блюр", "Внешний вид и чаты", Icons.Filled.Tune, SettingsPage.Appearance),
-    SearchEntry("Настройки клиента", "Призрак, шпион, фильтры и др.", ClientIcon, SettingsPage.Extras,
+    SearchEntry("Настройки клиента", "Призрак, шпион, фильтры и др.", Icons.Filled.MoreHoriz, SettingsPage.Extras,
         "режим призрака шпион удалённые сообщения архив клиент фильтры"),
     SearchEntry(SettingsPage.Ghost.title, null, Icons.Filled.VisibilityOff, SettingsPage.Ghost, "призрак скрытность"),
     SearchEntry(SettingsPage.Spy.title, null, Icons.Filled.VisibilityOff, SettingsPage.Spy, "шпион архив удалённые"),

@@ -56,7 +56,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.People
@@ -85,7 +85,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Archive
 import app.yougram.core.i18n.Text
-import androidx.compose.material3.TextField
+import app.yougram.core.ui.component.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -140,6 +140,7 @@ import app.yougram.core.di.AppContainer
 import app.yougram.core.settings.GlassSettings
 import app.yougram.core.ui.glass.BackdropState
 import app.yougram.core.ui.glass.LocalPlates
+import app.yougram.core.ui.glass.SystemBarBlur
 import app.yougram.core.ui.glass.backdropSource
 import app.yougram.core.ui.glass.glass
 import app.yougram.core.ui.glass.glassTopBar
@@ -193,7 +194,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 enum class MainTab(val title: String, val icon: ImageVector) {
     Music("Музыка", Icons.Filled.MusicNote),
     Calls("Звонки", Icons.Filled.Call),
-    Chats("Чаты", Icons.Filled.ChatBubble),
+    Chats("Чаты", Icons.Filled.Forum),
     Settings("Настройки", Icons.Filled.Settings),
     ;
 
@@ -817,6 +818,13 @@ fun MainScreen(
             )
         }
 
+        // Жидкое стекло: прогрессивное размытие занимает ~80dp над краем экрана, поэтому рисуется ПОД нижними панелями,
+        // иначе оно размывает сам навбар. В обычном режиме полоса тонкая и остаётся поверх (см. ниже).
+        val bottomBlurBelowBars = glass.liquid && !lowTier && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        if (bottomBlurBelowBars) {
+            SystemBarBlur(backdrop, glass, atTop = false, inset = bottomInset, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+
         // Нижняя панель остаётся на месте при прокрутке: прячется только верхняя.
         // На странице «Обновление» вместо навигации — панель с кнопкой в том же стеклянном стиле.
         if (tab == MainTab.Settings && settingsPage == SettingsPage.Update) {
@@ -849,6 +857,8 @@ fun MainScreen(
                     blurRadius = if (lowTier) 0f else glass.blurRadius,
                     opacity = glass.opacity,
                     kawase = glass.blurType == app.yougram.core.settings.BlurType.Kawase,
+                    liquid = glass.liquid && !lowTier,
+                    liquidBlur = glass.liquidBlur,
                 )
             }
             val navTint = androidx.compose.ui.graphics.lerp(
@@ -940,13 +950,9 @@ fun MainScreen(
         }
 
         // Стекло под системной панелью навигации. Рисуется поверх «таблетки», поэтому она уезжает «под» него.
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(bottomInset)
-                .glass(backdrop, glass, RectangleShape),
-        )
+        if (!bottomBlurBelowBars) {
+            SystemBarBlur(backdrop, glass, atTop = false, inset = bottomInset, modifier = Modifier.align(Alignment.BottomCenter))
+        }
 
         // Плеер: мини-версия над нижней панелью раздела «Музыка» и полноэкранная версия поверх всего.
         MusicPlayerHost(
@@ -1215,7 +1221,7 @@ private fun GlassTopBar(
                                 Icon(Icons.Filled.DoneAll, contentDescription = tr("Прочитать всё"))
                             }
                         }
-                        if (searchWithBack || (searchOnTop && onBack == null)) {
+                        if (searchWithBack || onBack == null || searchOnTop) {
                             ExpressiveIconButton(onClick = onSearch) {
                                 Icon(Icons.Filled.Search, contentDescription = tr("Поиск"))
                             }

@@ -24,8 +24,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
-import app.yougram.core.util.AppIcon
-import app.yougram.core.util.AppIconManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +36,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.yougram.R
+import app.yougram.core.util.AppIconManager
 import app.yougram.core.ui.rememberReduceMotion
 import app.yougram.feature.splash.ui.HalloweenEvent
 import app.yougram.feature.splash.ui.WinterEvent
@@ -65,12 +64,7 @@ fun AuthLogo(modifier: Modifier = Modifier, logoSize: Dp = 92.dp) {
     // Та же иконка, что выбрана на рабочем столе (adaptive XML из mipmap-anydpi-v26).
     val context = LocalContext.current
     val iconBitmap = remember {
-        val res = when (AppIconManager.current(context)) {
-            AppIcon.Classic -> R.mipmap.ic_launcher
-            AppIcon.Neon -> R.mipmap.ic_launcher_neon
-            AppIcon.Blue -> R.mipmap.ic_launcher_blue
-            AppIcon.Green -> R.mipmap.ic_launcher_green
-        }
+        val res = AppIconManager.current(context).iconRes
         val d = ContextCompat.getDrawable(context, res)
         if (d is AdaptiveIconDrawable) {
             // Слои рисуем сами, без системной маски: иначе по углам остаются прозрачные «выкусы» (видна тень под плиткой).
