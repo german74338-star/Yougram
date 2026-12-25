@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Yougram"
+rootProject.name = "VortexGram"
 include(":app")
 include(":plugin-host")
 include(":voip")
